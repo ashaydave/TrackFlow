@@ -187,19 +187,15 @@ Requires PyInstaller (`pip install pyinstaller`) and the conda environment above
 ### Playlist Subscriptions
 
 1. Go to **⬇ Downloads → Subscriptions**
-2. **YouTube:** click **+ Add YouTube Playlist**, paste the playlist URL, give it a label
-3. **Apple Music (URL):**
-   - Paste a public `music.apple.com` playlist URL into the **Apple Music URL** field and click **+ Subscribe**
-   - TrackFlow automatically fetches the track list from the Apple Music catalog API
-4. **Spotify:**
-   - Paste a public `open.spotify.com/playlist/...` URL into the **Spotify** field and click **+ Add**
-   - TrackFlow scrapes the track list from the public page (no API key required)
-5. **Apple Music (iTunes XML / Shazam):**
-   - Click **Detect** to auto-find your `iTunes Music Library.xml`, or browse manually
-   - Click **+ Add Playlist** and type the playlist name exactly as it appears in Apple Music (e.g. `Shazam Library`)
-6. Click **🔄 Sync Now** to run a manual check, or simply relaunch the app — sync runs automatically 2 seconds after startup
-7. Use **🗑 Clear Cache** next to a subscription to re-sync all tracks (bypasses the already-seen filter)
-8. New tracks appear in the Queue tab; click **Import Selected** to bring them into the library
+2. Pick a source in the dropdown (**YouTube / Spotify / Apple Music**), paste the playlist URL, and click **+ Add** — the source is auto-detected from the URL, so pasting any supported link just works
+3. **iTunes XML / Shazam:** choose **iTunes XML / Shazam** in the dropdown and click **+ Add** to pick a playlist by name from your local `iTunes Music Library.xml` (e.g. `Shazam Library`)
+4. Every playlist row in the table has its own controls:
+   - **📁 Folder** — give this playlist its own download folder ("Default" uses the Queue tab's Save-to folder)
+   - **🔄 Sync** — sync just this playlist
+   - **✕** — unsubscribe
+5. Click **🔄 Sync All** to check every playlist, or simply relaunch the app — sync runs automatically 2 seconds after startup
+6. Use **🗑 Clear Cache** to reset sync history and re-queue all tracks (bypasses the already-seen filter)
+7. New tracks appear in the Queue tab; click **Import Selected** to bring them into the library
 
 ### SoulSeek Watcher
 

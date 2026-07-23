@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QTabWidget,
     QSplitter, QGroupBox, QInputDialog, QSizePolicy, QProgressBar, QMessageBox,
-    QApplication,
+    QApplication, QComboBox,
 )
 from PyQt6.QtGui import QColor
 
@@ -229,130 +229,89 @@ class DownloadsTab(QWidget):
     # ── Subscriptions tab ──────────────────────────────────────────────
 
     def _build_subs_tab(self) -> QWidget:
-        from PyQt6.QtWidgets import QSplitter
-        from PyQt6.QtCore import Qt
-
         page   = QWidget()
         lay    = QVBoxLayout(page)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
 
-        # Use a vertical splitter so the user can drag the divider
-        # between "subscriptions" and "not found" sections.
+        # Vertical splitter: subscriptions (top) / not-found (bottom).
         splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.setHandleWidth(4)
+        splitter.setHandleWidth(6)
         splitter.setStyleSheet(
             "QSplitter::handle { background: #1a2a3a; }")
 
-        # ── Top half: subscription sources ─────────────────────────────
+        # ── Top half: add-row + unified subscriptions table ────────────
         top_widget = QWidget()
         top_lay    = QVBoxLayout(top_widget)
-        top_lay.setContentsMargins(4, 4, 4, 0)
-        top_lay.setSpacing(6)
+        top_lay.setContentsMargins(0, 0, 0, 4)
+        top_lay.setSpacing(8)
 
-        # Helper for compact subscription tables
-        def _make_sub_table(cols: int, headers: list[str]) -> QTableWidget:
-            t = QTableWidget(0, cols)
-            t.setHorizontalHeaderLabels(headers)
-            t.horizontalHeader().setSectionResizeMode(
-                0, QHeaderView.ResizeMode.Stretch)
-            for c in range(1, cols):
-                t.horizontalHeader().setSectionResizeMode(
-                    c, QHeaderView.ResizeMode.ResizeToContents)
-            t.verticalHeader().setVisible(False)
-            t.verticalHeader().setDefaultSectionSize(24)
-            t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-            t.setMaximumHeight(80)
-            return t
+        # Add row: [source ▼] [URL field] [+ Add]
+        add_group = QGroupBox("Add a Playlist")
+        add_lay   = QHBoxLayout(add_group)
+        add_lay.setContentsMargins(8, 6, 8, 6)
+        add_lay.setSpacing(6)
 
-        # ── YouTube playlists ──────────────────────────────────────────
-        yt_group = QGroupBox("YouTube Playlists")
-        yt_lay   = QVBoxLayout(yt_group)
-        yt_lay.setContentsMargins(8, 4, 8, 4)
-        yt_lay.setSpacing(4)
+        self._src_combo = QComboBox()
+        self._src_combo.addItems(
+            ["YouTube", "Spotify", "Apple Music", "iTunes XML / Shazam"])
+        self._src_combo.setFixedWidth(160)
+        self._src_combo.currentTextChanged.connect(self._on_src_combo_changed)
+        add_lay.addWidget(self._src_combo)
 
-        self._yt_table = _make_sub_table(3, ["Label", "URL", ""])
-        yt_lay.addWidget(self._yt_table)
+        self._add_url_edit = QLineEdit()
+        self._add_url_edit.setPlaceholderText(
+            "Paste a youtube.com playlist URL and press Enter…")
+        self._add_url_edit.returnPressed.connect(self._on_add_subscription)
+        add_lay.addWidget(self._add_url_edit, stretch=1)
 
-        yt_btn_row = QHBoxLayout()
-        btn_add_yt = QPushButton("+ Add YouTube Playlist")
-        btn_add_yt.clicked.connect(self._on_add_yt_playlist)
-        yt_btn_row.addWidget(btn_add_yt)
-        yt_btn_row.addStretch()
-        yt_lay.addLayout(yt_btn_row)
-        top_lay.addWidget(yt_group)
+        btn_add_sub = QPushButton("+ Add")
+        btn_add_sub.setFixedWidth(72)
+        btn_add_sub.clicked.connect(self._on_add_subscription)
+        add_lay.addWidget(btn_add_sub)
+        top_lay.addWidget(add_group)
 
-        # ── Apple Music / Shazam ───────────────────────────────────────
-        am_group = QGroupBox("Apple Music / Shazam")
-        am_lay   = QVBoxLayout(am_group)
-        am_lay.setContentsMargins(8, 4, 8, 4)
-        am_lay.setSpacing(4)
-
-        # Primary: URL quick-add row
-        url_row = QHBoxLayout()
-        url_row.addWidget(QLabel("Playlist URL:"))
-        self._am_url_edit = QLineEdit()
-        self._am_url_edit.setPlaceholderText(
-            "Paste a music.apple.com playlist URL and press Enter…")
-        self._am_url_edit.returnPressed.connect(self._on_quick_add_am_url)
-        url_row.addWidget(self._am_url_edit, stretch=1)
-        btn_am_quick_add = QPushButton("+ Add")
-        btn_am_quick_add.setFixedWidth(72)
-        btn_am_quick_add.clicked.connect(self._on_quick_add_am_url)
-        url_row.addWidget(btn_am_quick_add)
-        am_lay.addLayout(url_row)
-
-        # Hidden XML field — still used internally by _build_sources for XML-based playlists
+        # Hidden XML path field — used by _source_for_sub for iTunes XML playlists
         self._xml_edit = QLineEdit()
         self._xml_edit.setText(self._config.get("apple_music_xml", ""))
         self._xml_edit.textChanged.connect(
             lambda t: self._config.__setitem__("apple_music_xml", t) or self._save_config()
         )
-        self._xml_edit.setVisible(False)  # hidden — managed via secondary button below
+        self._xml_edit.setVisible(False)
 
-        self._am_table = _make_sub_table(2, ["Playlist", ""])
-        am_lay.addWidget(self._am_table)
+        # Unified subscriptions table
+        subs_group = QGroupBox("Subscribed Playlists")
+        subs_lay   = QVBoxLayout(subs_group)
+        subs_lay.setContentsMargins(8, 6, 8, 6)
+        subs_lay.setSpacing(6)
 
-        # Secondary: iTunes XML option (less prominent)
-        am_btn_row = QHBoxLayout()
-        btn_add_am_xml = QPushButton("+ Add via iTunes XML…")
-        btn_add_am_xml.setToolTip(
-            "Add a playlist by name from your iTunes / Apple Music local XML library file.\n"
-            "Use this if you have Apple Music for Windows and need to read your local library.")
-        btn_add_am_xml.setStyleSheet(
-            "QPushButton { color: #8899bb; font-size: 11px; border-color: #1a2233; }")
-        btn_add_am_xml.clicked.connect(self._on_add_am_playlist)
-        am_btn_row.addWidget(btn_add_am_xml)
-        am_btn_row.addStretch()
-        am_lay.addLayout(am_btn_row)
-        top_lay.addWidget(am_group)
+        self._subs_table = QTableWidget(0, 5)
+        self._subs_table.setHorizontalHeaderLabels(
+            ["Playlist", "Source", "Folder", "", ""])
+        hdr = self._subs_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self._subs_table.verticalHeader().setVisible(False)
+        self._subs_table.verticalHeader().setDefaultSectionSize(30)
+        self._subs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._subs_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows)
+        subs_lay.addWidget(self._subs_table, stretch=1)
 
-        # ── Spotify ───────────────────────────────────────────────────
-        sp_group = QGroupBox("Spotify")
-        sp_lay   = QVBoxLayout(sp_group)
-        sp_lay.setContentsMargins(8, 4, 8, 4)
-        sp_lay.setSpacing(4)
-
-        sp_url_row = QHBoxLayout()
-        sp_url_row.addWidget(QLabel("Playlist URL:"))
-        self._sp_url_edit = QLineEdit()
-        self._sp_url_edit.setPlaceholderText(
-            "Paste an open.spotify.com/playlist/... URL and press Enter…")
-        self._sp_url_edit.returnPressed.connect(self._on_add_spotify_url)
-        sp_url_row.addWidget(self._sp_url_edit, stretch=1)
-        btn_sp_add = QPushButton("+ Add")
-        btn_sp_add.setFixedWidth(72)
-        btn_sp_add.clicked.connect(self._on_add_spotify_url)
-        sp_url_row.addWidget(btn_sp_add)
-        sp_lay.addLayout(sp_url_row)
-
-        self._sp_table = _make_sub_table(2, ["Playlist", ""])
-        sp_lay.addWidget(self._sp_table)
-        top_lay.addWidget(sp_group)
+        folder_hint = QLabel(
+            "ℹ  Folder = where this playlist's tracks download. "
+            "\"Default\" uses the Queue tab's Save-to folder — click to change.")
+        folder_hint.setStyleSheet("color: #556677; font-size: 11px;")
+        folder_hint.setWordWrap(True)
+        subs_lay.addWidget(folder_hint)
+        top_lay.addWidget(subs_group, stretch=1)
 
         # ── Sync controls ──────────────────────────────────────────────
         sync_row = QHBoxLayout()
-        self.btn_sync = QPushButton("🔄  Sync Now")
+        self.btn_sync = QPushButton("🔄  Sync All")
         self.btn_sync.setObjectName("btn_primary")
         self.btn_sync.clicked.connect(self._on_sync_now)
         sync_row.addWidget(self.btn_sync)
@@ -550,14 +509,21 @@ class DownloadsTab(QWidget):
         if lbl is not None:
             lbl.setText(text)
 
-    def _add_to_queue(self, url: str, title: str = "", source_label: str = "Manual") -> None:
-        """Add a URL to the queue list and insert a row in the table."""
+    def _add_to_queue(self, url: str, title: str = "",
+                      source_label: str = "Manual",
+                      output_dir: str = "") -> None:
+        """Add a URL to the queue list and insert a row in the table.
+
+        ``output_dir`` overrides the global Save-to folder for this item
+        (used by per-playlist subscription folders).
+        """
         item = {
             "url":          url,
             "title":        title or url,
             "source_label": source_label,
             "status":       _STATUS_PENDING,
             "file_path":    None,
+            "output_dir":   output_dir,
         }
         self._queue.append(item)
         row = self._queue_table.rowCount()
@@ -584,16 +550,17 @@ class DownloadsTab(QWidget):
         if self._worker is not None and self._worker.isRunning():
             return
 
-        output_dir = self._output_dir_edit.text().strip()
-        if not output_dir:
-            return  # no folder configured — silently wait
+        global_dir = self._output_dir_edit.text().strip()
 
-        output_path = Path(output_dir)
-        output_path.mkdir(parents=True, exist_ok=True)
-
-        # Find first pending queue item
+        # Find first pending queue item; each item may carry its own
+        # output folder (per-playlist subscription folders).
         for i, item in enumerate(self._queue):
             if item["status"] == _STATUS_PENDING:
+                out = item.get("output_dir") or global_dir
+                if not out:
+                    return  # no folder configured — silently wait
+                output_path = Path(out)
+                output_path.mkdir(parents=True, exist_ok=True)
                 self._start_download_item(i, output_path)
                 return
 
@@ -823,19 +790,69 @@ class DownloadsTab(QWidget):
     # Subscriptions tab — actions
     # ------------------------------------------------------------------
 
-    def _on_add_yt_playlist(self) -> None:
-        url, ok = QInputDialog.getText(
-            self, "Add YouTube Playlist", "Playlist URL:")
-        if not ok or not url.strip():
+    def _on_src_combo_changed(self, text: str) -> None:
+        """Update the URL field placeholder to match the selected source."""
+        placeholders = {
+            "YouTube":     "Paste a youtube.com playlist URL and press Enter…",
+            "Spotify":     "Paste an open.spotify.com/playlist/… URL and press Enter…",
+            "Apple Music": "Paste a music.apple.com playlist URL and press Enter…",
+        }
+        if text in placeholders:
+            self._add_url_edit.setEnabled(True)
+            self._add_url_edit.setPlaceholderText(placeholders[text])
+        else:  # iTunes XML / Shazam — no URL involved
+            self._add_url_edit.setEnabled(False)
+            self._add_url_edit.setPlaceholderText(
+                "No URL needed — click + Add to pick a playlist from your iTunes library")
+
+    def _on_add_subscription(self) -> None:
+        """Add a subscription from the source dropdown + URL field."""
+        if self._src_combo.currentText().startswith("iTunes"):
+            self._on_add_am_playlist()
             return
-        label, ok2 = QInputDialog.getText(
-            self, "Label", "Name for this playlist (shown in queue Source column):")
-        if not ok2:
+
+        url = self._add_url_edit.text().strip()
+        if not url:
             return
-        label = label.strip() or url.strip()
+
+        # Detect the source from the URL domain — pasting a Spotify link
+        # with "YouTube" selected still does the right thing.
+        if "open.spotify.com/playlist" in url:
+            sub_type = "spotify"
+            default_label = url.rstrip("/").split("/")[-1].split("?")[0]
+        elif "music.apple.com" in url:
+            parts = url.rstrip("/").split("/")
+            sub_type = "apple_music_url"
+            default_label = parts[-2] if len(parts) >= 2 else "Apple Music"
+        elif "youtube.com" in url or "youtu.be" in url:
+            sub_type = "youtube"
+            default_label = "YouTube Playlist"
+        else:
+            QMessageBox.warning(
+                self, "Unrecognized URL",
+                "Paste a playlist URL from YouTube, Spotify, or Apple Music:\n"
+                "  •  youtube.com/playlist?list=…\n"
+                "  •  open.spotify.com/playlist/…\n"
+                "  •  music.apple.com/…/playlist/…")
+            return
+
         subs = self._config.setdefault("subscriptions", [])
-        subs.append({"type": "youtube", "url": url.strip(), "label": label})
+        if any(s.get("url") == url for s in subs):
+            QMessageBox.information(
+                self, "Already Added", "This playlist is already subscribed.")
+            return
+
+        label, ok = QInputDialog.getText(
+            self, "Playlist Label",
+            "Name for this playlist (shown in the queue Source column):",
+            text=default_label)
+        if not ok:
+            return
+        label = label.strip() or url
+
+        subs.append({"type": sub_type, "url": url, "label": label})
         self._save_config()
+        self._add_url_edit.clear()
         self._refresh_subscription_tables()
 
     def _on_add_am_playlist(self) -> None:
@@ -869,68 +886,6 @@ class DownloadsTab(QWidget):
         self._save_config()
         self._refresh_subscription_tables()
 
-    def _on_quick_add_am_url(self) -> None:
-        """Quick-add an Apple Music URL from the URL field (no dialog needed)."""
-        url = self._am_url_edit.text().strip()
-        if not url:
-            return
-        if "music.apple.com" not in url:
-            QMessageBox.warning(
-                self, "Invalid URL",
-                "Please paste a music.apple.com URL.\n"
-                "Example: https://music.apple.com/us/playlist/house/pl.u-…")
-            return
-        # Ask for a friendly label
-        label, ok = QInputDialog.getText(
-            self, "Playlist Label",
-            "Name for this playlist (shown in the queue Source column):",
-            text=url.rstrip("/").split("/")[-2] if "/" in url else "Apple Music")
-        if not ok:
-            return
-        label = label.strip() or url
-        subs = self._config.setdefault("subscriptions", [])
-        # Avoid duplicates
-        if any(s.get("url") == url for s in subs):
-            QMessageBox.information(self, "Already Added", "This playlist is already subscribed.")
-            return
-        subs.append({"type": "apple_music_url", "url": url, "label": label})
-        self._save_config()
-        self._am_url_edit.clear()
-        self._refresh_subscription_tables()
-
-    def _on_add_am_url(self) -> None:
-        """Legacy dialog-based Apple Music URL add (kept for internal compatibility)."""
-        self._on_quick_add_am_url()
-
-    def _on_add_spotify_url(self) -> None:
-        """Add a Spotify playlist URL from the URL field."""
-        url = self._sp_url_edit.text().strip()
-        if not url:
-            return
-        if "open.spotify.com/playlist" not in url:
-            QMessageBox.warning(
-                self, "Invalid URL",
-                "Please paste an open.spotify.com/playlist URL.\n"
-                "Example: https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoY…")
-            return
-        # Ask for a friendly label
-        label, ok = QInputDialog.getText(
-            self, "Playlist Label",
-            "Name for this playlist (shown in the queue Source column):",
-            text=url.rstrip("/").split("/")[-1].split("?")[0] if "/" in url else "Spotify")
-        if not ok:
-            return
-        label = label.strip() or url
-        subs = self._config.setdefault("subscriptions", [])
-        # Avoid duplicates
-        if any(s.get("url") == url for s in subs):
-            QMessageBox.information(self, "Already Added", "This playlist is already subscribed.")
-            return
-        subs.append({"type": "spotify", "url": url, "label": label})
-        self._save_config()
-        self._sp_url_edit.clear()
-        self._refresh_subscription_tables()
-
     def _on_clear_sync_cache(self) -> None:
         """Reset sync state so all playlist tracks re-queue on next sync."""
         from downloader.playlist_sync import save_sync_state
@@ -940,13 +895,35 @@ class DownloadsTab(QWidget):
         self._sync_status_lbl.setStyleSheet("color: #00cc66; font-size: 12px;")
 
     def _on_sync_now(self) -> None:
+        """Sync every subscription."""
+        self._sync_sources(self._build_sources())
+
+    def _on_sync_single(self, idx: int) -> None:
+        """Sync only the subscription at config index ``idx``."""
+        subs = self._config.get("subscriptions", [])
+        if idx >= len(subs):
+            return
+        src = self._source_for_sub(subs[idx])
+        if src is None:
+            self._sync_status_lbl.setText(
+                "⚠ iTunes XML path not set — re-add this playlist via "
+                "+ Add → iTunes XML / Shazam.")
+            return
+        self._sync_sources([src])
+
+    def _sync_sources(self, sources: list) -> None:
         if self._sync_worker and self._sync_worker.isRunning():
             return
-        sources = self._build_sources()
         if not sources:
             self._sync_status_lbl.setText("No subscriptions configured.")
             return
+        # Map source_id → per-playlist download folder so queued tracks
+        # land in the right place.
+        self._folder_by_source_id = {
+            s.source_id: getattr(s, "folder", "") for s in sources
+        }
         self._sync_status_lbl.setText("Syncing…")
+        self._sync_status_lbl.setStyleSheet("")
         self.btn_sync.setEnabled(False)
         worker = PlaylistSyncWorker(sources, load_sync_state())
         worker.new_track.connect(self._on_sync_new_track)
@@ -964,8 +941,11 @@ class DownloadsTab(QWidget):
         artist = track.get("artist", "")
         if artist:
             title = f"{artist} — {title}"
-        label = track.get("source_label", "Subscription")
-        self._add_to_queue(url, title=title, source_label=label)
+        label  = track.get("source_label", "Subscription")
+        folder = getattr(self, "_folder_by_source_id", {}).get(
+            track.get("source_id", ""), "")
+        self._add_to_queue(url, title=title, source_label=label,
+                           output_dir=folder)
 
     def _on_sync_not_found(self, track: dict) -> None:
         self._not_found.append(track)
@@ -1024,134 +1004,123 @@ class DownloadsTab(QWidget):
                 self._not_found.pop(row)
                 self._nf_table.removeRow(row)
 
-    def _refresh_subscription_tables(self) -> None:
-        """Repopulate both subscription tables from config."""
-        self._yt_table.setRowCount(0)
-        self._am_table.setRowCount(0)
-        self._sp_table.setRowCount(0)
-        for sub in self._config.get("subscriptions", []):
-            if sub.get("type") == "youtube":
-                self._add_yt_row(sub["url"], sub.get("label", sub["url"]))
-            elif sub.get("type") == "apple_music":
-                self._add_am_row(sub["playlist"])
-            elif sub.get("type") == "apple_music_url":
-                self._add_am_row(
-                    sub.get("label", sub["url"]),
-                    key=sub["url"],
-                    sub_type="apple_music_url",
-                    tooltip=sub["url"],
-                )
-            elif sub.get("type") == "spotify":
-                self._add_sp_row(
-                    sub.get("label", sub["url"]),
-                    url=sub["url"],
-                    tooltip=sub["url"],
-                )
+    _SOURCE_NAMES = {
+        "youtube":         "YouTube",
+        "spotify":         "Spotify",
+        "apple_music_url": "Apple Music",
+        "apple_music":     "iTunes XML",
+    }
 
-    @staticmethod
-    def _make_remove_btn() -> QPushButton:
-        """Create a visible red ✕ remove button for subscription rows."""
-        btn = QPushButton("✕ Remove")
-        btn.setFixedHeight(22)
+    def _refresh_subscription_tables(self) -> None:
+        """Repopulate the unified subscriptions table from config."""
+        t = self._subs_table
+        t.setRowCount(0)
+        for idx, sub in enumerate(self._config.get("subscriptions", [])):
+            row = t.rowCount()
+            t.insertRow(row)
+
+            display = (sub.get("label") or sub.get("playlist")
+                       or sub.get("url", ""))
+            name_item = QTableWidgetItem(display)
+            name_item.setToolTip(sub.get("url") or sub.get("playlist", ""))
+            t.setItem(row, 0, name_item)
+
+            t.setItem(row, 1, QTableWidgetItem(
+                self._SOURCE_NAMES.get(sub.get("type", ""), "?")))
+            t.setCellWidget(row, 2, self._make_folder_btn(idx, sub))
+            t.setCellWidget(row, 3, self._make_row_sync_btn(idx))
+            t.setCellWidget(row, 4, self._make_row_remove_btn(idx))
+
+    def _make_folder_btn(self, idx: int, sub: dict) -> QPushButton:
+        folder = sub.get("folder", "")
+        btn = QPushButton(f"📁 {Path(folder).name}" if folder else "📁 Default")
+        btn.setFixedHeight(24)
+        btn.setToolTip(
+            folder or "Uses the Queue tab's Save-to folder.\n"
+                      "Click to choose a folder for this playlist.")
         btn.setStyleSheet(
-            "QPushButton { background: #5a1a1a; color: #ff6666; border: 1px solid #882222;"
-            " border-radius: 3px; padding: 0 6px; font-size: 11px; }"
-            "QPushButton:hover { background: #7a2222; color: #ff9999; border-color: #cc4444; }"
-        )
+            "QPushButton { color: #88aacc; border: 1px solid #1a2a3a; background: transparent;"
+            " border-radius: 3px; padding: 0 8px; font-size: 11px; }"
+            "QPushButton:hover { border-color: #3366aa; color: #aaccee; }")
+        btn.clicked.connect(lambda _c=False, i=idx: self._on_set_sub_folder(i))
         return btn
 
-    def _add_yt_row(self, url: str, label: str) -> None:
-        row = self._yt_table.rowCount()
-        self._yt_table.insertRow(row)
-        self._yt_table.setItem(row, 0, QTableWidgetItem(label))
-        url_item = QTableWidgetItem(url)
-        url_item.setToolTip(url)
-        self._yt_table.setItem(row, 1, url_item)
-        btn_rm = self._make_remove_btn()
-        btn_rm.clicked.connect(lambda: self._remove_subscription("youtube", url))
-        self._yt_table.setCellWidget(row, 2, btn_rm)
-
-    def _add_am_row(
-        self,
-        display: str,
-        key: str | None = None,
-        sub_type: str = "apple_music",
-        tooltip: str = "",
-    ) -> None:
-        """Add a row to the Apple Music table. ``key`` is the removal key (playlist name or URL)."""
-        row = self._am_table.rowCount()
-        self._am_table.insertRow(row)
-        item = QTableWidgetItem(display)
-        if tooltip:
-            item.setToolTip(tooltip)
-        self._am_table.setItem(row, 0, item)
-        btn_rm = self._make_remove_btn()
-        rm_key = key if key is not None else display
-        btn_rm.clicked.connect(
-            lambda: self._remove_subscription(sub_type, rm_key))
-        self._am_table.setCellWidget(row, 1, btn_rm)
-
-    def _add_sp_row(
-        self,
-        display: str,
-        url: str = "",
-        tooltip: str = "",
-    ) -> None:
-        """Add a row to the Spotify table."""
-        row = self._sp_table.rowCount()
-        self._sp_table.insertRow(row)
-        item = QTableWidgetItem(display)
-        if tooltip:
-            item.setToolTip(tooltip)
-        self._sp_table.setItem(row, 0, item)
-        btn_rm = self._make_remove_btn()
-        btn_rm.clicked.connect(
-            lambda: self._remove_subscription("spotify", url))
-        self._sp_table.setCellWidget(row, 1, btn_rm)
-
-    def _remove_subscription(self, sub_type: str, key: str) -> None:
+    def _on_set_sub_folder(self, idx: int) -> None:
+        """Pick a per-playlist download folder."""
         subs = self._config.get("subscriptions", [])
-        if sub_type == "youtube":
-            self._config["subscriptions"] = [
-                s for s in subs
-                if not (s.get("type") == "youtube" and s.get("url") == key)
-            ]
-        elif sub_type == "apple_music_url":
-            self._config["subscriptions"] = [
-                s for s in subs
-                if not (s.get("type") == "apple_music_url" and s.get("url") == key)
-            ]
-        elif sub_type == "spotify":
-            self._config["subscriptions"] = [
-                s for s in subs
-                if not (s.get("type") == "spotify" and s.get("url") == key)
-            ]
+        if idx >= len(subs):
+            return
+        start = (subs[idx].get("folder")
+                 or self._output_dir_edit.text().strip()
+                 or str(Path.home()))
+        path = QFileDialog.getExistingDirectory(
+            self, "Folder for this playlist's downloads", start)
+        if not path:
+            return
+        # Picking the global default folder clears the override
+        if path == self._output_dir_edit.text().strip():
+            subs[idx].pop("folder", None)
         else:
-            self._config["subscriptions"] = [
-                s for s in subs
-                if not (s.get("type") == "apple_music" and s.get("playlist") == key)
-            ]
+            subs[idx]["folder"] = path
         self._save_config()
         self._refresh_subscription_tables()
 
-    def _build_sources(self) -> list:
-        """Build source objects from config subscriptions."""
-        sources = []
-        xml = self._xml_edit.text().strip()
-        for sub in self._config.get("subscriptions", []):
-            if sub.get("type") == "youtube":
-                src = YouTubePlaylistSource(sub["url"], sub.get("label", sub["url"]))
-                sources.append(src)
-            elif sub.get("type") == "apple_music" and xml:
+    def _make_row_sync_btn(self, idx: int) -> QPushButton:
+        btn = QPushButton("🔄 Sync")
+        btn.setFixedHeight(24)
+        btn.setToolTip("Sync only this playlist now")
+        btn.setStyleSheet(
+            "QPushButton { color: #00aaff; border: 1px solid #003d5c; background: transparent;"
+            " border-radius: 3px; padding: 0 8px; font-size: 11px; }"
+            "QPushButton:hover { background: #002a44; border-color: #0077bb; }")
+        btn.clicked.connect(lambda _c=False, i=idx: self._on_sync_single(i))
+        return btn
+
+    def _make_row_remove_btn(self, idx: int) -> QPushButton:
+        btn = QPushButton("✕")
+        btn.setFixedSize(28, 24)
+        btn.setToolTip("Remove this subscription")
+        btn.setStyleSheet(
+            "QPushButton { color: #884444; border: none; background: transparent; font-size: 13px; }"
+            "QPushButton:hover { color: #ff6666; }")
+        btn.clicked.connect(lambda _c=False, i=idx: self._remove_subscription_at(i))
+        return btn
+
+    def _remove_subscription_at(self, idx: int) -> None:
+        subs = self._config.get("subscriptions", [])
+        if idx >= len(subs):
+            return
+        subs.pop(idx)
+        self._save_config()
+        self._refresh_subscription_tables()
+
+    def _source_for_sub(self, sub: dict):
+        """Build a sync source object for one subscription (or None)."""
+        stype = sub.get("type")
+        src = None
+        if stype == "youtube":
+            src = YouTubePlaylistSource(sub["url"], sub.get("label", sub["url"]))
+        elif stype == "apple_music":
+            xml = self._xml_edit.text().strip()
+            if xml:
                 src = AppleMusicSource(xml, sub["playlist"])
-                sources.append(src)
-            elif sub.get("type") == "apple_music_url":
-                src = AppleMusicURLSource(sub["url"], sub.get("label", sub["url"]))
-                sources.append(src)
-            elif sub.get("type") == "spotify":
-                src = SpotifyPlaylistSource(sub["url"], sub.get("label", sub["url"]))
-                sources.append(src)
-        return sources
+        elif stype == "apple_music_url":
+            src = AppleMusicURLSource(sub["url"], sub.get("label", sub["url"]))
+        elif stype == "spotify":
+            src = SpotifyPlaylistSource(sub["url"], sub.get("label", sub["url"]))
+        if src is not None:
+            # Carried into the queue via _folder_by_source_id at sync time
+            src.folder = sub.get("folder", "")
+        return src
+
+    def _build_sources(self) -> list:
+        """Build source objects for every configured subscription."""
+        return [
+            src for src in (
+                self._source_for_sub(sub)
+                for sub in self._config.get("subscriptions", [])
+            ) if src is not None
+        ]
 
     # ------------------------------------------------------------------
     # SoulSeek tab — actions
