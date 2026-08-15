@@ -1005,9 +1005,7 @@ class DownloadsTab(QWidget):
             return
         # Map source_id → per-playlist download folder so queued tracks
         # land in the right place.
-        self._folder_by_source_id = {
-            s.source_id: getattr(s, "folder", "") for s in sources
-        }
+        self._folder_by_source_id = self._folder_map()
         self._sync_status_lbl.setText("Syncing…")
         self._sync_status_lbl.setStyleSheet("")
         self.btn_sync.setEnabled(False)
@@ -1028,8 +1026,13 @@ class DownloadsTab(QWidget):
         if artist:
             title = f"{artist} — {title}"
         label  = track.get("source_label", "Subscription")
-        folder = getattr(self, "_folder_by_source_id", {}).get(
-            track.get("source_id", ""), "")
+        # Per-playlist download folder. Fall back to a fresh lookup so this
+        # also works when re-queuing a Not-Found track long after the sync
+        # that produced it (e.g. after an app restart).
+        sid    = track.get("source_id", "")
+        folder = getattr(self, "_folder_by_source_id", {}).get(sid)
+        if folder is None:
+            folder = self._folder_map().get(sid, "")
         self._add_to_queue(url, title=title, source_label=label,
                            output_dir=folder)
 
@@ -1199,6 +1202,19 @@ class DownloadsTab(QWidget):
             src.folder = sub.get("folder", "")
         return src
 
+    def _folder_map(self) -> dict:
+        """Map each subscription's sync source_id → its download folder.
+
+        Derived from config (not from a live source list) so every code
+        path that queues a track resolves the same folder.
+        """
+        out: dict[str, str] = {}
+        for sub in self._config.get("subscriptions", []):
+            src = self._source_for_sub(sub)
+            if src is not None:
+                out[src.source_id] = sub.get("folder", "")
+        return out
+
     def _build_sources(self) -> list:
         """Build source objects for every configured subscription."""
         return [
@@ -1362,17 +1378,13 @@ class DownloadsTab(QWidget):
     # ------------------------------------------------------------------
 
     def run_startup_sync(self) -> None:
-        """Trigger a background playlist sync without changing to this tab."""
-        sources = self._build_sources()
-        if not sources:
-            return
-        worker = PlaylistSyncWorker(sources, load_sync_state())
-        worker.new_track.connect(self._on_sync_new_track)
-        worker.track_not_found.connect(self._on_sync_not_found)
-        worker.source_error.connect(self._on_sync_source_error)
-        worker.all_done.connect(self._on_sync_all_done)
-        self._sync_worker = worker
-        worker.start()
+        """Trigger a background playlist sync without changing to this tab.
+
+        Delegates to _sync_sources so the per-playlist download folders are
+        applied here too — duplicating the worker setup here previously
+        skipped the folder map and sent every track to the default folder.
+        """
+        self._sync_sources(self._build_sources())
 
     # ------------------------------------------------------------------
     # Internal helpers
