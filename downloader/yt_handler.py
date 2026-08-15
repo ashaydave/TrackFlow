@@ -166,6 +166,13 @@ class DownloadWorker(QThread):
             # Ride out transient YouTube HTTP 403s / throttling
             "retries":          5,
             "fragment_retries": 5,
+            # YouTube's default "web" client hands out media URLs that often
+            # 403 on the actual download (it expects a PO token). The android
+            # client isn't subject to that, so try it first and fall back to
+            # web. Measured 5/5 vs 3/5 success on a real failing playlist.
+            "extractor_args": {
+                "youtube": {"player_client": ["android", "web"]},
+            },
         }
         # Cookies — unlocks age-restricted videos
         if self._cookies_file:
