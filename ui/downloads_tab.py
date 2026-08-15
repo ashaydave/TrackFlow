@@ -193,6 +193,41 @@ class DownloadsTab(QWidget):
         fmt_lbl.setStyleSheet(f"color: {fmt_color}; font-size: 11px; padding: 2px 0;")
         lay.addWidget(fmt_lbl)
 
+        # Cookies row — unlocks age-restricted videos
+        cookie_row = QHBoxLayout()
+        cookie_row.setSpacing(6)
+        cookie_lbl = QLabel("🍪 Cookies (age-restricted videos):")
+        cookie_lbl.setStyleSheet("font-size: 11px; color: #8899bb;")
+        cookie_row.addWidget(cookie_lbl)
+
+        self._cookie_combo = QComboBox()
+        self._cookie_combo.addItems(
+            ["None", "Firefox", "Edge", "Chrome", "Brave", "cookies.txt file…"])
+        self._cookie_combo.setFixedWidth(150)
+        self._cookie_combo.setToolTip(
+            "Use your browser's logged-in YouTube session to download\n"
+            "age-restricted videos.\n\n"
+            "Firefox and Edge are the most reliable. Recent Chrome versions\n"
+            "encrypt cookies and may fail — if so, use Firefox or export a\n"
+            "cookies.txt file with a browser extension.")
+        cookie_row.addWidget(self._cookie_combo)
+
+        self._cookie_path_lbl = QLabel("")
+        self._cookie_path_lbl.setStyleSheet("font-size: 11px; color: #556677;")
+        cookie_row.addWidget(self._cookie_path_lbl, stretch=1)
+        lay.addLayout(cookie_row)
+
+        # Restore saved cookie setting (connect the signal AFTER restoring
+        # so the restore itself doesn't re-trigger the file dialog)
+        saved_file    = self._config.get("cookies_file", "")
+        saved_browser = self._config.get("cookies_browser", "")
+        if saved_file:
+            self._cookie_combo.setCurrentText("cookies.txt file…")
+            self._cookie_path_lbl.setText(saved_file)
+        elif saved_browser:
+            self._cookie_combo.setCurrentText(saved_browser.capitalize())
+        self._cookie_combo.currentTextChanged.connect(self._on_cookie_choice_changed)
+
         # Queue table
         self._queue_table = QTableWidget(0, 4)
         self._queue_table.setHorizontalHeaderLabels(["Title", "Source", "Status", "Action"])
@@ -221,6 +256,12 @@ class DownloadsTab(QWidget):
         btn_clear.setToolTip("Remove all completed rows from queue")
         btn_clear.clicked.connect(self._on_clear_done)
         bottom_row.addWidget(btn_clear)
+        btn_retry_err = QPushButton("↻  Retry Errors")
+        btn_retry_err.setToolTip(
+            "Re-queue every errored row and start downloading again.\n"
+            "Tip: for age-restricted errors, set 🍪 Cookies above first.")
+        btn_retry_err.clicked.connect(self._on_retry_errors)
+        bottom_row.addWidget(btn_retry_err)
         bottom_row.addStretch()
         lay.addLayout(bottom_row)
 
@@ -445,6 +486,35 @@ class DownloadsTab(QWidget):
     # Queue tab — actions
     # ------------------------------------------------------------------
 
+    def _on_cookie_choice_changed(self, text: str) -> None:
+        """Persist the cookie source used for age-restricted downloads."""
+        if text == "None":
+            self._config["cookies_browser"] = ""
+            self._config["cookies_file"] = ""
+            self._cookie_path_lbl.setText("")
+        elif text.startswith("cookies.txt"):
+            f, _ = QFileDialog.getOpenFileName(
+                self, "Select cookies.txt", str(Path.home()),
+                "Text Files (*.txt);;All Files (*)")
+            if f:
+                self._config["cookies_file"] = f
+                self._config["cookies_browser"] = ""
+                self._cookie_path_lbl.setText(f)
+            else:
+                # Dialog cancelled — revert to None without re-triggering
+                self._cookie_combo.blockSignals(True)
+                self._cookie_combo.setCurrentText("None")
+                self._cookie_combo.blockSignals(False)
+                self._config["cookies_browser"] = ""
+                self._config["cookies_file"] = ""
+                self._cookie_path_lbl.setText("")
+        else:
+            self._config["cookies_browser"] = text.lower()
+            self._config["cookies_file"] = ""
+            self._cookie_path_lbl.setText(
+                f"Reading YouTube cookies from {text} — close {text} if downloads error")
+        self._save_config()
+
     def _on_add_url(self) -> None:
         url = self._url_edit.text().strip()
         if not url:
@@ -585,6 +655,8 @@ class DownloadsTab(QWidget):
             item["url"], output_dir,
             prefer_mp3=True,
             ffmpeg_path=self._ffmpeg_path,
+            cookies_file=self._config.get("cookies_file") or None,
+            cookies_browser=self._config.get("cookies_browser") or None,
         )
         worker.progress.connect(self._on_dl_progress)
         worker.title_found.connect(self._on_dl_title_found)
@@ -653,12 +725,10 @@ class DownloadsTab(QWidget):
         if "Sign in to confirm your age" in message or "age" in message.lower():
             display = "⚠ Age-restricted"
             tooltip = (
-                "This video requires age verification.\n"
-                "yt-dlp cannot download it without your browser cookies.\n\n"
-                "Fix: run once in a terminal:\n"
-                "  yt-dlp --cookies-from-browser chrome <url>\n"
-                "Or export cookies.txt from your browser and set the path\n"
-                "in the cookies field (coming soon)."
+                "This video requires age verification.\n\n"
+                "Fix: set 🍪 Cookies at the top of this tab to your browser\n"
+                "(Firefox is most reliable) or a cookies.txt file, then\n"
+                "click ↻ Retry Errors."
             )
         else:
             display = "⚠ Error"
@@ -703,6 +773,22 @@ class DownloadsTab(QWidget):
             item for item in self._queue
             if item["status"] != _STATUS_DONE
         ]
+
+    def _on_retry_errors(self) -> None:
+        """Reset every errored queue row back to Pending and restart."""
+        retried = 0
+        for row in range(self._queue_table.rowCount()):
+            q_idx = self._queue_idx_for_row(row)
+            if q_idx < 0 or q_idx >= len(self._queue):
+                continue
+            if self._queue[q_idx]["status"].startswith("⚠"):
+                self._queue[q_idx]["status"] = _STATUS_PENDING
+                si = QTableWidgetItem(_STATUS_PENDING)
+                si.setForeground(_COLOR_PENDING)
+                self._queue_table.setItem(row, 2, si)
+                retried += 1
+        if retried:
+            self._start_next_download()
 
     def _on_stop_download(self) -> None:
         """Stop current download and cancel ALL pending items in the queue."""

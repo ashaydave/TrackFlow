@@ -21,6 +21,9 @@ if %ERRORLEVEL% NEQ 0 (
     pause
     exit /b 1
 )
+REM Always ship the newest yt-dlp — stale extractors cause HTTP 403 errors
+REM on YouTube downloads, so every build gets the latest fixes.
+pip install --quiet --upgrade yt-dlp
 echo       Done.
 echo.
 

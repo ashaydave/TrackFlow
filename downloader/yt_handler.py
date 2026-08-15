@@ -85,10 +85,16 @@ class DownloadWorker(QThread):
 
     Parameters
     ----------
-    url         : YouTube video or playlist URL
-    output_dir  : destination folder
-    prefer_mp3  : if True *and* ffmpeg_path is set, convert to MP3 320 kbps
-    ffmpeg_path : path to ffmpeg binary (use find_ffmpeg() to detect)
+    url             : YouTube video or playlist URL
+    output_dir      : destination folder
+    prefer_mp3      : if True *and* ffmpeg_path is set, convert to MP3 320 kbps
+    ffmpeg_path     : path to ffmpeg binary (use find_ffmpeg() to detect)
+    cookies_file    : path to a Netscape-format cookies.txt (age-restricted videos)
+    cookies_browser : browser name ("chrome", "edge", "firefox", "brave") to
+                      read YouTube cookies from directly — alternative to
+                      cookies_file. Note: recent Chrome versions encrypt
+                      cookies (DPAPI/app-bound) and may fail; Firefox and
+                      Edge are the most reliable.
 
     Signals
     -------
@@ -109,13 +115,17 @@ class DownloadWorker(QThread):
         output_dir: Path,
         prefer_mp3: bool = True,
         ffmpeg_path: str | None = None,
+        cookies_file: str | None = None,
+        cookies_browser: str | None = None,
         parent=None,
     ):
         super().__init__(parent)
-        self.url         = url
-        self.output_dir  = Path(output_dir)
-        self._prefer_mp3 = prefer_mp3
-        self._ffmpeg     = ffmpeg_path
+        self.url              = url
+        self.output_dir       = Path(output_dir)
+        self._prefer_mp3      = prefer_mp3
+        self._ffmpeg          = ffmpeg_path
+        self._cookies_file    = cookies_file
+        self._cookies_browser = cookies_browser
         self._output_file: str | None = None
 
     # ------------------------------------------------------------------
@@ -153,7 +163,15 @@ class DownloadWorker(QThread):
             "progress_hooks": [self._hook],
             "quiet":          True,
             "no_warnings":    True,
+            # Ride out transient YouTube HTTP 403s / throttling
+            "retries":          5,
+            "fragment_retries": 5,
         }
+        # Cookies — unlocks age-restricted videos
+        if self._cookies_file:
+            base["cookiefile"] = self._cookies_file
+        elif self._cookies_browser:
+            base["cookiesfrombrowser"] = (self._cookies_browser.lower(),)
         if self._prefer_mp3 and self._ffmpeg:
             # Convert to MP3 320 kbps — preferred for DJ software compatibility
             base.update({
