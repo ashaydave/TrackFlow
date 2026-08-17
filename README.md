@@ -81,7 +81,7 @@ Subscribe to YouTube, Apple Music, or Spotify playlists. On every app launch, Tr
 
 For Apple Music, Spotify, and Shazam tracks, TrackFlow searches YouTube using three query variants (`Artist - Title`, `Title Artist`, `Artist Title official audio`) and downloads the best match. Tracks not found on YouTube are shown in a **Not Found** table for manual retry.
 
-> **Age-restricted videos:** set **🍪 Cookies** in the Queue tab — pick your browser (Firefox is most reliable; recent Chrome versions may fail due to cookie encryption) or a cookies.txt file — and TrackFlow uses your logged-in YouTube session to download them. Errored rows can be re-queued with **↻ Retry Errors**.
+> **Age-restricted videos:** set **🍪 Cookies** in the Queue tab — pick your browser or a cookies.txt file — and TrackFlow uses your logged-in YouTube session to download them. The choice is verified as soon as you make it, so an unusable source is reported immediately. Chrome-family browsers lock their cookie database while running (close the browser completely) and recent versions encrypt it in ways yt-dlp cannot always read; a cookies.txt file exported with a browser extension always works. If cookies can't be read, downloads still proceed without them — only age-restricted videos fail. Errored rows can be re-queued with **↻ Retry Errors**.
 >
 > **HTTP 403 errors:** usually caused by a stale yt-dlp. Update with `pip install -U yt-dlp` (source) or grab the latest TrackFlow release — every build ships a fresh yt-dlp.
 
@@ -194,10 +194,10 @@ Requires PyInstaller (`pip install pyinstaller`) and the conda environment above
 4. Every playlist row in the table has its own controls:
    - **📁 Folder** — give this playlist its own download folder ("Default" uses the Queue tab's Save-to folder)
    - **🔄 Sync** — sync just this playlist
-   - **🗑** — clear just this playlist's sync history, so its tracks re-queue on the next sync (other playlists untouched, no files deleted)
+   - **Reset** — clear just this playlist's sync history, so its tracks re-queue on the next sync (other playlists untouched, no files deleted)
    - **✕** — unsubscribe
 5. Click **🔄 Sync All** to check every playlist, or simply relaunch the app — sync runs automatically 2 seconds after startup
-6. **🗑 Clear Cache** (next to Sync All) resets the sync history for *every* playlist at once — it asks for confirmation and reports how many tracks would re-queue, since that can mean a very large batch of downloads. To reset one playlist, use the 🗑 on its row instead.
+6. **🗑 Clear Cache** (next to Sync All) resets the sync history for *every* playlist at once — it asks for confirmation and reports how many tracks would re-queue, since that can mean a very large batch of downloads. To reset one playlist, use **Reset** on its row instead.
 7. New tracks appear in the Queue tab; click **Import Selected** to bring them into the library
 
 ### SoulSeek Watcher

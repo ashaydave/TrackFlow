@@ -66,6 +66,21 @@ def find_ffmpeg() -> str | None:
 # Helpers
 # ---------------------------------------------------------------------------
 
+def is_cookie_error(message: str) -> bool:
+    """True if a yt-dlp failure came from reading browser cookies.
+
+    These are environment problems (browser running, OS-level cookie
+    encryption), not problems with the video — so the download should be
+    retried without cookies rather than failed outright. Covers the two
+    common Windows cases: a locked Chrome cookie DB and DPAPI /
+    app-bound decryption failures.
+    """
+    m = message.lower()
+    return any(s in m for s in (
+        "cookie", "dpapi", "keyring", "could not copy", "chromium",
+    ))
+
+
 def resolve_output_path(info: dict) -> str | None:
     """Extract the final downloaded file path from a yt-dlp info dict."""
     rd = info.get("requested_downloads", [])
@@ -102,12 +117,15 @@ class DownloadWorker(QThread):
     title_found(url, title)   — fires once the video title is known
     done(url, file_path)      — fires when file is fully written to disk
     error(url, message)       — fires on any exception
+    cookies_failed(message)   — the configured cookie source could not be
+                                read; the download was retried without it
     """
 
-    progress    = pyqtSignal(str, float)
-    title_found = pyqtSignal(str, str)
-    done        = pyqtSignal(str, str)
-    error       = pyqtSignal(str, str)
+    progress       = pyqtSignal(str, float)
+    title_found    = pyqtSignal(str, str)
+    done           = pyqtSignal(str, str)
+    error          = pyqtSignal(str, str)
+    cookies_failed = pyqtSignal(str)   # cookie source unusable; retried without
 
     def __init__(
         self,
@@ -133,10 +151,18 @@ class DownloadWorker(QThread):
     # ------------------------------------------------------------------
 
     def run(self) -> None:
-        ydl_opts = self._build_opts()
+        want_cookies = bool(self._cookies_file or self._cookies_browser)
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(self.url, download=True)
+            try:
+                info = self._extract(use_cookies=want_cookies)
+            except Exception as exc:
+                # A broken cookie source must not fail every download — only
+                # age-restricted videos actually need cookies, so drop them
+                # and retry rather than erroring out the whole queue.
+                if not (want_cookies and is_cookie_error(str(exc))):
+                    raise
+                self.cookies_failed.emit(str(exc))
+                info = self._extract(use_cookies=False)
 
             title = info.get("title", "Unknown")
             self.title_found.emit(self.url, title)
@@ -153,11 +179,15 @@ class DownloadWorker(QThread):
         except Exception as exc:
             self.error.emit(self.url, str(exc))
 
+    def _extract(self, use_cookies: bool) -> dict:
+        with yt_dlp.YoutubeDL(self._build_opts(use_cookies=use_cookies)) as ydl:
+            return ydl.extract_info(self.url, download=True)
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _build_opts(self) -> dict:
+    def _build_opts(self, use_cookies: bool = True) -> dict:
         base = {
             "outtmpl":        str(self.output_dir / "%(title)s.%(ext)s"),
             "progress_hooks": [self._hook],
@@ -175,10 +205,11 @@ class DownloadWorker(QThread):
             },
         }
         # Cookies — unlocks age-restricted videos
-        if self._cookies_file:
-            base["cookiefile"] = self._cookies_file
-        elif self._cookies_browser:
-            base["cookiesfrombrowser"] = (self._cookies_browser.lower(),)
+        if use_cookies:
+            if self._cookies_file:
+                base["cookiefile"] = self._cookies_file
+            elif self._cookies_browser:
+                base["cookiesfrombrowser"] = (self._cookies_browser.lower(),)
         if self._prefer_mp3 and self._ffmpeg:
             # Convert to MP3 320 kbps — preferred for DJ software compatibility
             base.update({

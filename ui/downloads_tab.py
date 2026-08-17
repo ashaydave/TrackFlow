@@ -343,7 +343,7 @@ class DownloadsTab(QWidget):
         folder_hint = QLabel(
             "ℹ  Folder = where this playlist's tracks download. "
             "\"Default\" uses the Queue tab's Save-to folder — click to change.  "
-            "🗑 resets just that playlist's sync history.")
+            "Reset clears just that playlist's sync history.")
         folder_hint.setStyleSheet("color: #556677; font-size: 11px;")
         folder_hint.setWordWrap(True)
         subs_lay.addWidget(folder_hint)
@@ -487,6 +487,7 @@ class DownloadsTab(QWidget):
 
     def _on_cookie_choice_changed(self, text: str) -> None:
         """Persist the cookie source used for age-restricted downloads."""
+        self._cookie_warned = False   # allow a fresh warning for the new source
         if text == "None":
             self._config["cookies_browser"] = ""
             self._config["cookies_file"] = ""
@@ -510,9 +511,59 @@ class DownloadsTab(QWidget):
         else:
             self._config["cookies_browser"] = text.lower()
             self._config["cookies_file"] = ""
-            self._cookie_path_lbl.setText(
-                f"Reading YouTube cookies from {text} — close {text} if downloads error")
+            # Verify now rather than letting every download fail later
+            ok, err = self._probe_browser_cookies(text.lower())
+            if ok:
+                self._cookie_path_lbl.setText(
+                    f"✓ Reading YouTube cookies from {text}")
+                self._cookie_path_lbl.setStyleSheet(
+                    "font-size: 11px; color: #00cc66;")
+            else:
+                self._cookie_path_lbl.setText(
+                    f"⚠ Can't read {text} cookies — {err}")
+                self._cookie_path_lbl.setStyleSheet(
+                    "font-size: 11px; color: #ffaa00;")
         self._save_config()
+
+    @staticmethod
+    def _probe_browser_cookies(browser: str) -> tuple[bool, str]:
+        """Try reading cookies now; return (ok, short reason if not).
+
+        Chrome-family browsers lock their cookie DB while running and, on
+        recent versions, encrypt it in ways yt-dlp can't always undo — so
+        surface that at selection time.
+        """
+        try:
+            from yt_dlp.cookies import extract_cookies_from_browser
+            extract_cookies_from_browser(browser)
+            return True, ""
+        except Exception as exc:
+            msg = str(exc)
+            low = msg.lower()
+            if "could not copy" in low or "locked" in low:
+                return False, f"close {browser.capitalize()} completely, then re-select it"
+            if "dpapi" in low or "decrypt" in low:
+                return False, "this browser encrypts cookies; try Firefox or a cookies.txt file"
+            return False, msg.split("\n")[0][:90]
+
+    def _on_cookies_failed(self, message: str) -> None:
+        """The chosen cookie source is unreadable — say so once, in place.
+
+        The download itself already retried without cookies, so this is a
+        warning rather than an error: only age-restricted videos are
+        affected.
+        """
+        if getattr(self, "_cookie_warned", False):
+            return
+        self._cookie_warned = True
+        src = (self._config.get("cookies_browser") or "").capitalize() or "cookies.txt"
+        hint = (f"close {src} completely and retry"
+                if src in ("Chrome", "Edge", "Brave", "Firefox")
+                else "check the file path")
+        self._cookie_path_lbl.setText(
+            f"⚠ Couldn't read {src} cookies — downloading without them "
+            f"({hint}). Age-restricted videos will still fail.")
+        self._cookie_path_lbl.setStyleSheet("font-size: 11px; color: #ffaa00;")
 
     def _on_add_url(self) -> None:
         url = self._url_edit.text().strip()
@@ -661,6 +712,7 @@ class DownloadsTab(QWidget):
         worker.title_found.connect(self._on_dl_title_found)
         worker.done.connect(self._on_dl_done)
         worker.error.connect(self._on_dl_error)
+        worker.cookies_failed.connect(self._on_cookies_failed)
         self._worker = worker
         worker.start()
 
@@ -988,8 +1040,8 @@ class DownloadsTab(QWidget):
             f"{len(state)} playlist(s)?\n\n"
             f"Every one of them re-queues on the next sync, which can mean "
             f"a very large batch of downloads.\n\n"
-            f"To reset a single playlist instead, use the 🗑 button on its "
-            f"row.\n\nNo downloaded files are deleted.",
+            f"To reset a single playlist instead, use the Reset button on "
+            f"its row.\n\nNo downloaded files are deleted.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         ) != QMessageBox.StandardButton.Yes:
@@ -1187,15 +1239,17 @@ class DownloadsTab(QWidget):
         return btn
 
     def _make_row_clear_btn(self, idx: int) -> QPushButton:
-        btn = QPushButton("🗑")
-        btn.setFixedSize(30, 24)
+        # Plain text, not a 🗑 emoji — the trash glyph has no font coverage
+        # on some Windows setups and renders as an invisible/blank box.
+        btn = QPushButton("Reset")
+        btn.setFixedHeight(24)
         btn.setToolTip(
             "Clear this playlist's sync history.\n"
             "Its tracks are treated as new and re-queue on the next sync.\n"
             "Other playlists are untouched. No files are deleted.")
         btn.setStyleSheet(
-            "QPushButton { color: #997744; border: 1px solid #3a3020; background: transparent;"
-            " border-radius: 3px; font-size: 12px; }"
+            "QPushButton { color: #bb9944; border: 1px solid #4a3a20; background: transparent;"
+            " border-radius: 3px; padding: 0 10px; font-size: 11px; }"
             "QPushButton:hover { color: #ffbb44; border-color: #886622; }")
         btn.clicked.connect(lambda _c=False, i=idx: self._on_clear_sub_cache(i))
         return btn
@@ -1240,7 +1294,7 @@ class DownloadsTab(QWidget):
         state.pop(src.source_id, None)
         save_sync_state(state)
         self._sync_status_lbl.setText(
-            f"✓ Cleared {n} track(s) from '{label}' — click its 🔄 Sync to re-queue.")
+            f"✓ Cleared {n} track(s) from '{label}' — click its Sync to re-queue.")
         self._sync_status_lbl.setStyleSheet("color: #00cc66; font-size: 12px;")
 
     def _make_row_remove_btn(self, idx: int) -> QPushButton:
