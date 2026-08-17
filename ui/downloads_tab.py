@@ -326,15 +326,13 @@ class DownloadsTab(QWidget):
         subs_lay.setContentsMargins(8, 6, 8, 6)
         subs_lay.setSpacing(6)
 
-        self._subs_table = QTableWidget(0, 5)
+        self._subs_table = QTableWidget(0, 6)
         self._subs_table.setHorizontalHeaderLabels(
-            ["Playlist", "Source", "Folder", "", ""])
+            ["Playlist", "Source", "Folder", "", "", ""])
         hdr = self._subs_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        for _c in range(1, 6):
+            hdr.setSectionResizeMode(_c, QHeaderView.ResizeMode.ResizeToContents)
         self._subs_table.verticalHeader().setVisible(False)
         self._subs_table.verticalHeader().setDefaultSectionSize(30)
         self._subs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -344,7 +342,8 @@ class DownloadsTab(QWidget):
 
         folder_hint = QLabel(
             "ℹ  Folder = where this playlist's tracks download. "
-            "\"Default\" uses the Queue tab's Save-to folder — click to change.")
+            "\"Default\" uses the Queue tab's Save-to folder — click to change.  "
+            "🗑 resets just that playlist's sync history.")
         folder_hint.setStyleSheet("color: #556677; font-size: 11px;")
         folder_hint.setWordWrap(True)
         subs_lay.addWidget(folder_hint)
@@ -973,11 +972,32 @@ class DownloadsTab(QWidget):
         self._refresh_subscription_tables()
 
     def _on_clear_sync_cache(self) -> None:
-        """Reset sync state so all playlist tracks re-queue on next sync."""
+        """Reset sync state for EVERY playlist — all tracks re-queue."""
         from downloader.playlist_sync import save_sync_state
+
+        state = load_sync_state()
+        total = sum(len(v) for v in state.values())
+        if not total:
+            self._sync_status_lbl.setText("Cache is already empty.")
+            self._sync_status_lbl.setStyleSheet("")
+            return
+
+        if QMessageBox.question(
+            self, "Clear All Sync History",
+            f"Forget {total} already-synced track(s) across "
+            f"{len(state)} playlist(s)?\n\n"
+            f"Every one of them re-queues on the next sync, which can mean "
+            f"a very large batch of downloads.\n\n"
+            f"To reset a single playlist instead, use the 🗑 button on its "
+            f"row.\n\nNo downloaded files are deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
         save_sync_state({})
         self._sync_status_lbl.setText(
-            "✓ Cache cleared — all tracks will re-queue on next sync.")
+            f"✓ Cache cleared — {total} track(s) will re-queue on next sync.")
         self._sync_status_lbl.setStyleSheet("color: #00cc66; font-size: 12px;")
 
     def _on_sync_now(self) -> None:
@@ -1118,7 +1138,8 @@ class DownloadsTab(QWidget):
                 self._SOURCE_NAMES.get(sub.get("type", ""), "?")))
             t.setCellWidget(row, 2, self._make_folder_btn(idx, sub))
             t.setCellWidget(row, 3, self._make_row_sync_btn(idx))
-            t.setCellWidget(row, 4, self._make_row_remove_btn(idx))
+            t.setCellWidget(row, 4, self._make_row_clear_btn(idx))
+            t.setCellWidget(row, 5, self._make_row_remove_btn(idx))
 
     def _make_folder_btn(self, idx: int, sub: dict) -> QPushButton:
         folder = sub.get("folder", "")
@@ -1164,6 +1185,63 @@ class DownloadsTab(QWidget):
             "QPushButton:hover { background: #002a44; border-color: #0077bb; }")
         btn.clicked.connect(lambda _c=False, i=idx: self._on_sync_single(i))
         return btn
+
+    def _make_row_clear_btn(self, idx: int) -> QPushButton:
+        btn = QPushButton("🗑")
+        btn.setFixedSize(30, 24)
+        btn.setToolTip(
+            "Clear this playlist's sync history.\n"
+            "Its tracks are treated as new and re-queue on the next sync.\n"
+            "Other playlists are untouched. No files are deleted.")
+        btn.setStyleSheet(
+            "QPushButton { color: #997744; border: 1px solid #3a3020; background: transparent;"
+            " border-radius: 3px; font-size: 12px; }"
+            "QPushButton:hover { color: #ffbb44; border-color: #886622; }")
+        btn.clicked.connect(lambda _c=False, i=idx: self._on_clear_sub_cache(i))
+        return btn
+
+    def _on_clear_sub_cache(self, idx: int) -> None:
+        """Reset sync history for a single playlist, leaving others intact."""
+        from downloader.playlist_sync import save_sync_state
+
+        subs = self._config.get("subscriptions", [])
+        if idx >= len(subs):
+            return
+        sub   = subs[idx]
+        label = sub.get("label") or sub.get("playlist") or sub.get("url", "")
+
+        src = self._source_for_sub(sub)
+        if src is None:
+            QMessageBox.information(
+                self, "Nothing to Clear",
+                f"'{label}' has no sync history yet.")
+            return
+
+        state = load_sync_state()
+        n = len(state.get(src.source_id, []))
+        if not n:
+            QMessageBox.information(
+                self, "Nothing to Clear",
+                f"'{label}' has no sync history yet — its tracks will "
+                f"queue on the next sync anyway.")
+            return
+
+        if QMessageBox.question(
+            self, "Clear Playlist Cache",
+            f"Forget {n} already-synced track(s) from '{label}'?\n\n"
+            f"They will re-queue on the next sync of this playlist.\n"
+            f"No downloaded files are deleted, and other playlists are "
+            f"not affected.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
+        state.pop(src.source_id, None)
+        save_sync_state(state)
+        self._sync_status_lbl.setText(
+            f"✓ Cleared {n} track(s) from '{label}' — click its 🔄 Sync to re-queue.")
+        self._sync_status_lbl.setStyleSheet("color: #00cc66; font-size: 12px;")
 
     def _make_row_remove_btn(self, idx: int) -> QPushButton:
         btn = QPushButton("✕")

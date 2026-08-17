@@ -194,9 +194,10 @@ Requires PyInstaller (`pip install pyinstaller`) and the conda environment above
 4. Every playlist row in the table has its own controls:
    - **📁 Folder** — give this playlist its own download folder ("Default" uses the Queue tab's Save-to folder)
    - **🔄 Sync** — sync just this playlist
+   - **🗑** — clear just this playlist's sync history, so its tracks re-queue on the next sync (other playlists untouched, no files deleted)
    - **✕** — unsubscribe
 5. Click **🔄 Sync All** to check every playlist, or simply relaunch the app — sync runs automatically 2 seconds after startup
-6. Use **🗑 Clear Cache** to reset sync history and re-queue all tracks (bypasses the already-seen filter)
+6. **🗑 Clear Cache** (next to Sync All) resets the sync history for *every* playlist at once — it asks for confirmation and reports how many tracks would re-queue, since that can mean a very large batch of downloads. To reset one playlist, use the 🗑 on its row instead.
 7. New tracks appear in the Queue tab; click **Import Selected** to bring them into the library
 
 ### SoulSeek Watcher
