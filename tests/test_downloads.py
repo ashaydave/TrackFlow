@@ -357,3 +357,205 @@ def test_main_window_imports_with_downloads_tab():
     """MainWindow must import cleanly after the Downloads tab integration."""
     from ui.main_window import MainWindow
     assert MainWindow is not None
+
+
+# ---------------------------------------------------------------------------
+# Parallel download scheduler
+# ---------------------------------------------------------------------------
+
+_QAPP = None       # holds the QApplication alive for the whole session
+_LIVE_TABS = []    # keeps created tabs from being collected mid-test
+
+@pytest.fixture
+def downloads_tab(tmp_path, monkeypatch):
+    """A DownloadsTab with a stubbed worker and an isolated config file.
+
+    Config is redirected into tmp_path — instantiating the tab saves
+    settings, which would otherwise overwrite the developer's real
+    downloads_config.json.
+    """
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    # Keep a module-level reference: a QApplication that gets garbage
+    # collected takes the interpreter down with it.
+    global _QAPP
+    if QApplication.instance() is None:
+        _QAPP = QApplication([])
+
+    import ui.downloads_tab as dt
+    monkeypatch.setattr(dt, "CONFIG_FILE", tmp_path / "downloads_config.json")
+
+    started: list[tuple[str, str]] = []
+
+    class _StubWorker:
+        """Records starts; never touches the network."""
+        def __init__(self, url, output_dir, **kw):
+            self.url = url
+            self.output_dir = output_dir
+            _sig = type("_Sig", (), {"connect": lambda *a, **k: None})
+            for name in ("progress", "title_found", "done",
+                         "error", "cookies_failed"):
+                setattr(self, name, _sig())
+
+        def start(self):
+            started.append((self.url, str(self.output_dir)))
+
+        def isRunning(self):
+            return True
+
+        def terminate(self):
+            pass
+
+        def wait(self, msec=0):
+            return True
+
+    monkeypatch.setattr(dt, "DownloadWorker", _StubWorker)
+
+    tab = dt.DownloadsTab()
+    tab._output_dir_edit.setText(str(tmp_path / "out"))
+    tab._started = started
+    _LIVE_TABS.append(tab)
+    return tab
+
+
+def test_scheduler_respects_parallel_cap(downloads_tab):
+    """No more than _max_parallel downloads may run at once."""
+    tab = downloads_tab
+    for i in range(10):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+
+    tab._max_parallel = 3
+    tab._fill_download_slots()
+
+    assert len(tab._workers) == 3
+    assert len(tab._started) == 3
+
+
+def test_scheduler_refills_slot_on_completion(downloads_tab):
+    """Finishing one download starts exactly one replacement."""
+    from ui.downloads_tab import _STATUS_DONE
+
+    tab = downloads_tab
+    for i in range(6):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+
+    tab._on_dl_done(0, str(tab._output_dir_edit.text()) + "/T0.mp3")
+
+    assert tab._queue[0]["status"] == _STATUS_DONE
+    assert 0 not in tab._workers
+    assert len(tab._workers) == 2      # back up to the cap
+    assert len(tab._started) == 3      # exactly one new start
+
+
+def test_scheduler_refills_slot_on_error(downloads_tab):
+    """A failed download must not stall the pool."""
+    tab = downloads_tab
+    for i in range(6):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+
+    tab._on_dl_error(0, "ERROR: unable to download video data: HTTP Error 403")
+
+    assert tab._queue[0]["status"].startswith("⚠")
+    assert len(tab._workers) == 2
+    assert len(tab._started) == 3
+
+
+def test_scheduler_never_starts_same_item_twice(downloads_tab):
+    """Repeated fill calls must not double-start an in-flight item."""
+    tab = downloads_tab
+    for i in range(5):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 3
+
+    for _ in range(4):
+        tab._fill_download_slots()
+
+    assert len(tab._started) == 3
+    assert len(tab._started) == len(set(tab._started))
+
+
+def test_lowering_cap_does_not_kill_running_downloads(downloads_tab):
+    """Reducing concurrency lets in-flight work finish; it just stops refilling."""
+    tab = downloads_tab
+    for i in range(8):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 4
+    tab._fill_download_slots()
+    assert len(tab._workers) == 4
+
+    tab._on_parallel_changed(2)
+    assert len(tab._workers) == 4          # nothing terminated
+
+    idx = next(iter(tab._workers))
+    tab._on_dl_done(idx, "x.mp3")
+    assert len(tab._workers) == 3          # drains toward the new cap
+
+
+def test_per_item_output_dir_honoured_under_concurrency(downloads_tab, tmp_path):
+    """Each queued track keeps its own folder when several run at once."""
+    tab = downloads_tab
+    special = tmp_path / "house-techno"
+    tab._add_to_queue("https://example.test/a", title="A",
+                      output_dir=str(special))
+    tab._add_to_queue("https://example.test/b", title="B")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+
+    dirs = dict(tab._started)
+    assert dirs["https://example.test/a"] == str(special)
+    assert dirs["https://example.test/b"] == str(tmp_path / "out")
+
+
+def test_stop_cancels_all_in_flight_downloads(downloads_tab):
+    """Stop must cancel every worker, not just one."""
+    tab = downloads_tab
+    for i in range(5):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 3
+    tab._fill_download_slots()
+
+    tab._on_stop_download()
+
+    assert tab._workers == {}
+    assert all(item["status"] == "✕ Cancelled" for item in tab._queue)
+
+
+def test_find_recent_audio_ignores_other_downloads(tmp_path):
+    """Output resolution must not return a file from a concurrent download.
+
+    Several downloads share one folder, so picking the newest audio file
+    would hand back another track's file.
+    """
+    from downloader.yt_handler import DownloadWorker
+
+    mine = tmp_path / "My Track.webm"
+    mine.write_bytes(b"x")
+    worker = DownloadWorker("https://example.test/1", tmp_path)
+    worker._output_file = str(mine)
+
+    # A different, newer download lands in the same folder
+    time.sleep(0.01)
+    (tmp_path / "Someone Elses Track.mp3").write_bytes(b"y")
+
+    assert worker._find_recent_audio() == str(mine)
+
+    # After the postprocessor rewrites the extension, follow it
+    mine.unlink()
+    converted = tmp_path / "My Track.mp3"
+    converted.write_bytes(b"z")
+    assert worker._find_recent_audio() == str(converted)
+
+
+def test_find_recent_audio_returns_none_without_output_file(tmp_path):
+    """With nothing recorded, report failure rather than guessing."""
+    from downloader.yt_handler import DownloadWorker
+
+    (tmp_path / "unrelated.mp3").write_bytes(b"x")
+    worker = DownloadWorker("https://example.test/1", tmp_path)
+    assert worker._find_recent_audio() is None

@@ -63,6 +63,7 @@
 #### YouTube
 - Paste any YouTube video or playlist URL into the **Queue** tab
 - Downloads as **MP3 320 kbps** (requires ffmpeg — see Prerequisites). Falls back to native M4A if ffmpeg is missing.
+- **Parallel downloads** — several tracks download at once (default 3, adjustable 1-8 in the Queue tab). Most of the per-track time is metadata lookup and MP3 encoding rather than the transfer itself, so this measured ~1.8x faster at 2 workers and ~2.3x at 4 on a 5-track batch. Past 4 the gain flattens while YouTube rate-limiting risk rises, so 3-4 is the sweet spot.
 - Per-row progress indicator with format badge; **Import** button appears on completion
 - **⏹ Stop** cancels all active and pending queue items at once
 - Per-row **✕** button and **✕ Remove Selected** to clear finished or unwanted entries

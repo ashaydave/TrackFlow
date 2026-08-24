@@ -238,13 +238,24 @@ class DownloadWorker(QThread):
             self._output_file = d.get("filename")
             self.progress.emit(self.url, 1.0)
 
+    _AUDIO_EXTS = (".mp3", ".m4a", ".webm", ".ogg", ".opus", ".wav", ".flac")
+
     def _find_recent_audio(self) -> str | None:
-        """Glob output_dir for the most recently written audio file."""
-        audio_exts = {".mp3", ".m4a", ".webm", ".ogg", ".opus", ".wav", ".flac"}
-        candidates = [
-            p for p in self.output_dir.iterdir()
-            if p.suffix.lower() in audio_exts
-        ]
-        if not candidates:
+        """Locate this download's own output file.
+
+        Resolves by the filename yt-dlp reported for THIS download, only
+        swapping the extension (the postprocessor rewrites e.g. .webm to
+        .mp3). Deliberately does not fall back to "newest audio file in
+        the folder": several downloads share an output folder, so that
+        would happily return another track's file.
+        """
+        if not self._output_file:
             return None
-        return str(max(candidates, key=lambda p: p.stat().st_mtime))
+        base = Path(self._output_file)
+        if base.exists():
+            return str(base)
+        for ext in self._AUDIO_EXTS:
+            cand = base.with_suffix(ext)
+            if cand.exists():
+                return str(cand)
+        return None
