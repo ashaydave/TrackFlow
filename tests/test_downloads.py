@@ -559,3 +559,157 @@ def test_find_recent_audio_returns_none_without_output_file(tmp_path):
     (tmp_path / "unrelated.mp3").write_bytes(b"x")
     worker = DownloadWorker("https://example.test/1", tmp_path)
     assert worker._find_recent_audio() is None
+
+
+# ---------------------------------------------------------------------------
+# Resume an interrupted playlist
+# ---------------------------------------------------------------------------
+
+def test_completed_ids_treats_legacy_entries_as_done(tmp_path):
+    """Plain-string entries predate completion tracking — keep trusting them.
+
+    Otherwise an existing library would re-queue in full on upgrade.
+    """
+    from downloader.playlist_sync import completed_ids
+
+    state = {"src": ["a", "b", "c"]}
+    assert completed_ids(state, "src") == {"a", "b", "c"}
+
+
+def test_completed_ids_excludes_unconfirmed_tracks(tmp_path):
+    """A track queued but never downloaded must re-queue next sync."""
+    from downloader.playlist_sync import completed_ids
+
+    f = tmp_path / "ok.mp3"
+    f.write_bytes(b"x")
+    state = {"src": [
+        {"id": "done",    "ok": True,  "file": str(f)},
+        {"id": "failed",  "ok": False},
+    ]}
+    assert completed_ids(state, "src") == {"done"}
+
+
+def test_completed_ids_excludes_tracks_whose_file_vanished(tmp_path):
+    """If the downloaded file is gone, fetch it again."""
+    from downloader.playlist_sync import completed_ids
+
+    kept = tmp_path / "kept.mp3"
+    kept.write_bytes(b"x")
+    state = {"src": [
+        {"id": "kept",    "ok": True, "file": str(kept)},
+        {"id": "deleted", "ok": True, "file": str(tmp_path / "gone.mp3")},
+    ]}
+    assert completed_ids(state, "src") == {"kept"}
+
+
+def test_mark_track_downloaded_confirms_entry(tmp_path, monkeypatch):
+    """Completing a download flips the entry to confirmed with its path."""
+    import downloader.playlist_sync as ps
+
+    monkeypatch.setattr(ps, "SYNC_STATE_FILE", tmp_path / "sync_state.json")
+    ps.save_sync_state({"src": [{"id": "t1", "ok": False},
+                                {"id": "t2", "ok": False}]})
+
+    f = tmp_path / "t1.mp3"
+    f.write_bytes(b"x")
+    ps.mark_track_downloaded("src", "t1", str(f))
+
+    state = ps.load_sync_state()
+    assert {"id": "t1", "ok": True, "file": str(f)} in state["src"]
+    assert {"id": "t2", "ok": False} in state["src"]
+    assert ps.completed_ids(state, "src") == {"t1"}
+
+
+def test_interrupted_playlist_resumes_only_missing_tracks(tmp_path, monkeypatch):
+    """The whole point: re-sync fetches only what didn't download.
+
+    Simulates a playlist where the first two tracks downloaded and the
+    rest were interrupted.
+    """
+    import downloader.playlist_sync as ps
+
+    monkeypatch.setattr(ps, "SYNC_STATE_FILE", tmp_path / "sync_state.json")
+
+    all_ids = [f"t{i}" for i in range(5)]
+    ps.save_sync_state({"src": [{"id": i, "ok": False} for i in all_ids]})
+
+    for i in all_ids[:2]:                       # these two actually landed
+        f = tmp_path / f"{i}.mp3"
+        f.write_bytes(b"x")
+        ps.mark_track_downloaded("src", i, str(f))
+
+    done = ps.completed_ids(ps.load_sync_state(), "src")
+    remaining = [i for i in all_ids if i not in done]
+
+    assert done == {"t0", "t1"}
+    assert remaining == ["t2", "t3", "t4"]      # resumes, not restarts
+
+
+def test_sync_worker_records_new_tracks_as_unconfirmed(tmp_path, monkeypatch):
+    """Queued-but-not-downloaded tracks must not count as synced."""
+    import downloader.playlist_sync as ps
+
+    monkeypatch.setattr(ps, "SYNC_STATE_FILE", tmp_path / "sync_state.json")
+
+    class _Source:
+        source_id = "src"
+        label = "Test"
+        def get_tracks(self):
+            return [{"id": "t1", "title": "One", "url": "https://e.test/1"}]
+
+    worker = ps.PlaylistSyncWorker([_Source()], {})
+    worker.run()
+
+    state = ps.load_sync_state()
+    assert state["src"] == [{"id": "t1", "ok": False}]
+    assert ps.completed_ids(state, "src") == set()
+
+
+def test_bot_check_detection():
+    """Recognise YouTube's bot challenge, and don't over-match."""
+    from downloader.yt_handler import is_bot_check
+
+    assert is_bot_check(
+        "ERROR: [youtube] F8P8tHzR3Pw: Sign in to confirm you're not a bot. "
+        "Use --cookies-from-browser or --cookies for the authentication.")
+    assert not is_bot_check("ERROR: unable to download video data: HTTP Error 403")
+    assert not is_bot_check("ERROR: Sign in to confirm your age")
+    assert not is_bot_check("ERROR: Video unavailable")
+
+
+def test_bot_check_pauses_the_queue(downloads_tab):
+    """One bot check must stop the queue, not fail every remaining track."""
+    tab = downloads_tab
+    for i in range(6):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+    assert len(tab._workers) == 2
+
+    tab._on_dl_error(0, "ERROR: [youtube] x: Sign in to confirm you're not a bot.")
+
+    assert tab._bot_checked
+    assert not tab._bot_banner.isHidden()
+    assert tab._queue[0]["status"] == "⚠ Blocked"
+    # The freed slot must NOT be refilled while blocked
+    assert len(tab._workers) == 1
+    started_before = len(tab._started)
+    tab._fill_download_slots()
+    assert len(tab._started) == started_before
+
+
+def test_retry_errors_clears_bot_check(downloads_tab):
+    """Retrying is an explicit user decision to resume."""
+    tab = downloads_tab
+    for i in range(4):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+    tab._on_dl_error(0, "Sign in to confirm you're not a bot.")
+    assert tab._bot_checked
+
+    tab._on_retry_errors()
+
+    assert not tab._bot_checked
+    assert tab._bot_banner.isHidden()
+    assert len(tab._workers) == 2      # pool refilled

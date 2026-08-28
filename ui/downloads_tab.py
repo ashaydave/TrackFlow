@@ -23,7 +23,9 @@ from PyQt6.QtGui import QColor
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from paths import get_data_dir
-from downloader.yt_handler import DownloadWorker, find_ffmpeg
+from downloader.yt_handler import (
+    DownloadWorker, find_ffmpeg, is_bot_check,
+)
 from downloader.watcher import FolderWatcher
 from downloader.playlist_sync import (
     YouTubePlaylistSource,
@@ -32,6 +34,7 @@ from downloader.playlist_sync import (
     SpotifyPlaylistSource,
     PlaylistSyncWorker,
     load_sync_state,
+    mark_track_downloaded,
     detect_apple_music_xml,
 )
 
@@ -86,6 +89,10 @@ class DownloadsTab(QWidget):
         # _max_parallel; measured ~2.3x faster than serial at 4 workers.
         self._workers: dict[int, DownloadWorker] = {}
         self._max_parallel: int = 3
+        # Set when YouTube demands bot verification. Applied per-IP, so
+        # continuing would fail every remaining track and dig the hole
+        # deeper — the queue holds until the user acts.
+        self._bot_checked: bool = False
 
         # SoulSeek watcher state
         self._watcher = FolderWatcher()
@@ -247,6 +254,15 @@ class DownloadsTab(QWidget):
         elif saved_browser:
             self._cookie_combo.setCurrentText(saved_browser.capitalize())
         self._cookie_combo.currentTextChanged.connect(self._on_cookie_choice_changed)
+
+        self._bot_banner = QLabel("")
+        self._bot_banner.setWordWrap(True)
+        self._bot_banner.setVisible(False)
+        self._bot_banner.setStyleSheet(
+            "QLabel { background: #3a2a10; color: #ffcc66;"
+            " border: 1px solid #886622; border-radius: 4px;"
+            " padding: 7px 10px; font-size: 12px; }")
+        lay.addWidget(self._bot_banner)
 
         # Queue table
         self._queue_table = QTableWidget(0, 4)
@@ -660,7 +676,8 @@ class DownloadsTab(QWidget):
 
     def _add_to_queue(self, url: str, title: str = "",
                       source_label: str = "Manual",
-                      output_dir: str = "") -> None:
+                      output_dir: str = "",
+                      source_id: str = "", track_id: str = "") -> None:
         """Add a URL to the queue list and insert a row in the table.
 
         ``output_dir`` overrides the global Save-to folder for this item
@@ -673,6 +690,10 @@ class DownloadsTab(QWidget):
             "status":       _STATUS_PENDING,
             "file_path":    None,
             "output_dir":   output_dir,
+            # Provenance, so a finished download can be confirmed in
+            # sync_state (see _on_dl_done).
+            "source_id":    source_id,
+            "track_id":     track_id,
         }
         self._queue.append(item)
         row = self._queue_table.rowCount()
@@ -692,10 +713,13 @@ class DownloadsTab(QWidget):
         self._queue_table.setCellWidget(row, 3, btn_rm)
 
     def _on_download_all(self) -> None:
+        self._clear_bot_check()
         self._fill_download_slots()
 
     def _fill_download_slots(self) -> None:
         """Start pending downloads until _max_parallel are in flight."""
+        if self._bot_checked:
+            return  # held until the user resolves the bot check
         global_dir = self._output_dir_edit.text().strip()
 
         for i, item in enumerate(self._queue):
@@ -775,6 +799,12 @@ class DownloadsTab(QWidget):
             item["status"] = _STATUS_DONE
             item["file_path"] = file_path
             title = item.get("title", "")
+            # Only now is the track genuinely synced. Recording it here
+            # (rather than when it was queued) is what lets an interrupted
+            # playlist resume instead of needing a full cache reset.
+            if item.get("source_id") and item.get("track_id"):
+                mark_track_downloaded(
+                    item["source_id"], item["track_id"], file_path)
 
         row = self._row_for_queue_idx(q_idx)
         if row >= 0:
@@ -799,7 +829,18 @@ class DownloadsTab(QWidget):
     def _on_dl_error(self, q_idx: int, message: str) -> None:
         row = self._row_for_queue_idx(q_idx)
         # Make age-restriction errors actionable
-        if "Sign in to confirm your age" in message or "age" in message.lower():
+        if is_bot_check(message):
+            display = "⚠ Blocked"
+            tooltip = (
+                "YouTube asked this connection to confirm it isn't a bot.\n\n"
+                "It applies to your whole connection, not this track, so\n"
+                "the queue is paused — retrying now would fail everything\n"
+                "and keep the block alive longer.\n\n"
+                "Fix: set Cookies above to a cookies.txt file, wait a\n"
+                "while, then click Retry Errors."
+            )
+            self._enter_bot_check()
+        elif "Sign in to confirm your age" in message or "age" in message.lower():
             display = "⚠ Age-restricted"
             tooltip = (
                 "This video requires age verification.\n\n"
@@ -820,6 +861,31 @@ class DownloadsTab(QWidget):
             self._queue_table.setItem(row, 2, status_item)
 
         self._finish_worker(q_idx)
+
+    def _enter_bot_check(self) -> None:
+        """Pause the queue after YouTube's bot check and explain why."""
+        if self._bot_checked:
+            return
+        self._bot_checked = True
+        pending = sum(1 for it in self._queue
+                      if it["status"] == _STATUS_PENDING)
+        self._bot_banner.setText(
+            "⚠  YouTube asked this connection to confirm it isn't a bot, "
+            f"so downloads are paused ({pending} still queued). This applies "
+            "to your whole connection, so every download would fail and "
+            "hammering it keeps the block alive longer.  Set Cookies above "
+            "to a cookies.txt file, give it some time, then click Retry "
+            "Errors to resume."
+        )
+        self._bot_banner.setVisible(True)
+        self.notify.emit(
+            "Downloads paused",
+            "YouTube requested bot verification — set cookies and retry.")
+
+    def _clear_bot_check(self) -> None:
+        """Let downloads resume (user asked to retry)."""
+        self._bot_checked = False
+        self._bot_banner.setVisible(False)
 
     def _on_import_selected(self) -> None:
         selected_rows = {idx.row() for idx in self._queue_table.selectedIndexes()}
@@ -848,6 +914,7 @@ class DownloadsTab(QWidget):
 
     def _on_retry_errors(self) -> None:
         """Reset every errored queue row back to Pending and restart."""
+        self._clear_bot_check()
         retried = 0
         for row in range(self._queue_table.rowCount()):
             q_idx = self._queue_idx_for_row(row)
@@ -1120,7 +1187,9 @@ class DownloadsTab(QWidget):
         if folder is None:
             folder = self._folder_map().get(sid, "")
         self._add_to_queue(url, title=title, source_label=label,
-                           output_dir=folder)
+                           output_dir=folder,
+                           source_id=sid,
+                           track_id=str(track.get("id") or track.get("title", "")))
 
     def _on_sync_not_found(self, track: dict) -> None:
         self._not_found.append(track)

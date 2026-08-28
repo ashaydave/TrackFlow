@@ -84,9 +84,11 @@ For Apple Music, Spotify, and Shazam tracks, TrackFlow searches YouTube using th
 
 > **Age-restricted videos:** set **🍪 Cookies** in the Queue tab — pick your browser or a cookies.txt file — and TrackFlow uses your logged-in YouTube session to download them. The choice is verified as soon as you make it, so an unusable source is reported immediately. Chrome-family browsers lock their cookie database while running (close the browser completely) and recent versions encrypt it in ways yt-dlp cannot always read; a cookies.txt file exported with a browser extension always works. If cookies can't be read, downloads still proceed without them — only age-restricted videos fail. Errored rows can be re-queued with **↻ Retry Errors**.
 >
+> **"Sign in to confirm you're not a bot":** YouTube applies this to your whole connection once request volume looks automated, so it affects every download, not one track. TrackFlow detects it and **pauses the queue** rather than failing everything and prolonging the block. Set **🍪 Cookies** to a cookies.txt file, give it time to clear, then click **↻ Retry Errors**. Lowering **Parallel downloads** reduces the chance of triggering it.
+>
 > **HTTP 403 errors:** usually caused by a stale yt-dlp. Update with `pip install -U yt-dlp` (source) or grab the latest TrackFlow release — every build ships a fresh yt-dlp.
 
-Sync state is persisted in `data/sync_state.json` — already-downloaded tracks are never re-queued. Use **🗑 Clear Cache** next to any subscription to reset its sync history (useful when testing or re-downloading a playlist).
+Sync state is persisted in `data/sync_state.json`. A track is recorded as synced only once its file actually lands on disk, so **an interrupted playlist resumes where it stopped** — the next sync fetches just the tracks that never downloaded, rather than starting the playlist over. If a downloaded file is later deleted, that track is fetched again too. Use **🗑 Clear Cache** next to any subscription to reset its sync history (useful when testing or re-downloading a playlist).
 
 #### SoulSeek Watcher
 - Point TrackFlow at your SoulSeek "completed downloads" folder

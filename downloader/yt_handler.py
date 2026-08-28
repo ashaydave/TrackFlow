@@ -81,6 +81,19 @@ def is_cookie_error(message: str) -> bool:
     ))
 
 
+def is_bot_check(message: str) -> bool:
+    """True if YouTube demanded proof the client isn't a bot.
+
+    This is applied per-IP once request volume looks automated, so it hits
+    every subsequent download regardless of video or player client. There
+    is no client-side workaround: the only fixes are authenticating with
+    cookies and slowing down. Retrying immediately makes it worse, so
+    callers should stop the queue rather than burn through it.
+    """
+    m = message.lower()
+    return "not a bot" in m or "confirm you" in m and "bot" in m
+
+
 def resolve_output_path(info: dict) -> str | None:
     """Extract the final downloaded file path from a yt-dlp info dict."""
     rd = info.get("requested_downloads", [])
@@ -196,6 +209,10 @@ class DownloadWorker(QThread):
             # Ride out transient YouTube HTTP 403s / throttling
             "retries":          5,
             "fragment_retries": 5,
+            # Small pause between metadata requests. Bursts of them are
+            # what trigger YouTube's "confirm you're not a bot" check,
+            # and downloads run concurrently, so this costs little.
+            "sleep_interval_requests": 1,
             # YouTube's default "web" client hands out media URLs that often
             # 403 on the actual download (it expects a PO token). The android
             # client isn't subject to that, so try it first and fall back to

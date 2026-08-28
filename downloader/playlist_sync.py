@@ -971,6 +971,48 @@ def load_sync_state() -> dict:
     return {}
 
 
+def completed_ids(state: dict, source_id: str) -> set:
+    """Ids in ``state`` for ``source_id`` that are confirmed downloaded.
+
+    Entry forms:
+      "abc"                                  legacy — assumed complete
+      {"id": "abc", "ok": True, "file": p}   complete if p still exists
+      {"id": "abc", "ok": False}             queued but never confirmed
+    """
+    result = set()
+    for item in state.get(source_id, []):
+        if isinstance(item, str):
+            result.add(item)                       # pre-existing entry
+            continue
+        if not isinstance(item, dict):
+            continue
+        tid = item.get("id") or item.get("title", "")
+        if not tid or not item.get("ok"):
+            continue
+        path = item.get("file")
+        if path and not Path(path).exists():
+            continue                               # file was removed
+        result.add(tid)
+    return result
+
+
+def mark_track_downloaded(source_id: str, track_id: str, file_path: str) -> None:
+    """Confirm a track finished downloading, recording where it landed."""
+    if not source_id or not track_id:
+        return
+    state = load_sync_state()
+    entries = state.setdefault(source_id, [])
+    for i, item in enumerate(entries):
+        same = (item == track_id if isinstance(item, str)
+                else isinstance(item, dict) and item.get("id") == track_id)
+        if same:
+            entries[i] = {"id": track_id, "ok": True, "file": file_path}
+            break
+    else:
+        entries.append({"id": track_id, "ok": True, "file": file_path})
+    save_sync_state(state)
+
+
 def save_sync_state(state: dict) -> None:
     """Persist known-track-IDs to disk."""
     try:
@@ -1034,9 +1076,14 @@ class PlaylistSyncWorker(QThread):
                 if not tid or tid in known_ids:
                     continue
 
-                # Track is new — record it immediately so re-runs don't duplicate
+                # Record the track as queued-but-unconfirmed. It is only
+                # marked complete once the file actually lands on disk (see
+                # mark_track_downloaded), so a track that failed to download
+                # is picked up again on the next sync instead of being
+                # silently treated as done.
                 self._new_state.setdefault(source.source_id, [])
-                self._new_state[source.source_id].append(tid)
+                self._new_state[source.source_id].append(
+                    {"id": tid, "ok": False})
 
                 if "url" not in t or not t["url"]:
                     # Apple Music track — search YouTube
@@ -1065,11 +1112,10 @@ class PlaylistSyncWorker(QThread):
     # ------------------------------------------------------------------
 
     def _known_ids_for(self, source_id: str) -> set:
-        raw = self._known.get(source_id, [])
-        result = set()
-        for item in raw:
-            if isinstance(item, str):
-                result.add(item)
-            elif isinstance(item, dict):
-                result.add(item.get("id") or item.get("title", ""))
-        return result
+        """Track ids to skip: downloaded, with the file still on disk.
+
+        A track queued by an earlier sync that never finished downloading
+        is deliberately NOT counted, so an interrupted playlist resumes
+        where it stopped rather than needing a full cache reset.
+        """
+        return completed_ids(self._known, source_id)
