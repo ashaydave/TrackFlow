@@ -48,6 +48,7 @@ _STATUS_PENDING     = "Pending"
 _STATUS_DOWNLOADING = "Downloading…"
 _STATUS_DONE        = "✓ Done"
 _STATUS_IMPORTING   = "⬆ Importing…"
+_STATUS_CANCELLED   = "✕ Cancelled"
 
 _COLOR_DONE    = QColor(0, 200, 80)
 _COLOR_ERROR   = QColor(255, 60, 60)
@@ -292,10 +293,11 @@ class DownloadsTab(QWidget):
         btn_clear.setToolTip("Remove all completed rows from queue")
         btn_clear.clicked.connect(self._on_clear_done)
         bottom_row.addWidget(btn_clear)
-        btn_retry_err = QPushButton("↻  Retry Errors")
+        btn_retry_err = QPushButton("↻  Retry / Resume")
         btn_retry_err.setToolTip(
-            "Re-queue every errored row and start downloading again.\n"
-            "Tip: for age-restricted errors, set 🍪 Cookies above first.")
+            "Re-queue every failed or cancelled row and start downloading.\n"
+            "Use this to resume after Stop, as well as to retry errors.\n"
+            "Tip: for age-restricted errors, set Cookies above first.")
         btn_retry_err.clicked.connect(self._on_retry_errors)
         bottom_row.addWidget(btn_retry_err)
         bottom_row.addStretch()
@@ -912,15 +914,24 @@ class DownloadsTab(QWidget):
             if item["status"] != _STATUS_DONE
         ]
 
+    @staticmethod
+    def _is_retryable(status: str) -> bool:
+        """Rows a retry should pick up: failures and cancellations.
+
+        Stop marks rows cancelled, and those need to be resumable too —
+        otherwise stopping a queue strands every remaining track.
+        """
+        return status.startswith("⚠") or status == _STATUS_CANCELLED
+
     def _on_retry_errors(self) -> None:
-        """Reset every errored queue row back to Pending and restart."""
+        """Re-queue every failed or cancelled row and start downloading."""
         self._clear_bot_check()
         retried = 0
         for row in range(self._queue_table.rowCount()):
             q_idx = self._queue_idx_for_row(row)
             if q_idx < 0 or q_idx >= len(self._queue):
                 continue
-            if self._queue[q_idx]["status"].startswith("⚠"):
+            if self._is_retryable(self._queue[q_idx]["status"]):
                 self._queue[q_idx]["status"] = _STATUS_PENDING
                 si = QTableWidgetItem(_STATUS_PENDING)
                 si.setForeground(_COLOR_PENDING)
@@ -937,10 +948,10 @@ class DownloadsTab(QWidget):
                 worker.terminate()
                 worker.wait(3000)
             if 0 <= q_idx < len(self._queue):
-                self._queue[q_idx]["status"] = "✕ Cancelled"
+                self._queue[q_idx]["status"] = _STATUS_CANCELLED
             row = self._row_for_queue_idx(q_idx)
             if row >= 0:
-                si = QTableWidgetItem("✕ Cancelled")
+                si = QTableWidgetItem(_STATUS_CANCELLED)
                 si.setForeground(_COLOR_ERROR)
                 self._queue_table.setItem(row, 2, si)
                 self._queue_table.setCellWidget(
@@ -951,12 +962,12 @@ class DownloadsTab(QWidget):
         for row in range(self._queue_table.rowCount()):
             status_item = self._queue_table.item(row, 2)
             if status_item and status_item.text() == _STATUS_PENDING:
-                si = QTableWidgetItem("✕ Cancelled")
+                si = QTableWidgetItem(_STATUS_CANCELLED)
                 si.setForeground(_COLOR_ERROR)
                 self._queue_table.setItem(row, 2, si)
                 q_idx = self._queue_idx_for_row(row)
                 if q_idx >= 0 and q_idx < len(self._queue):
-                    self._queue[q_idx]["status"] = "✕ Cancelled"
+                    self._queue[q_idx]["status"] = _STATUS_CANCELLED
                     self._queue_table.setCellWidget(
                         row, 3, self._make_queue_item_remove_btn(q_idx))
 

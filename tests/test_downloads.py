@@ -713,3 +713,64 @@ def test_retry_errors_clears_bot_check(downloads_tab):
     assert not tab._bot_checked
     assert tab._bot_banner.isHidden()
     assert len(tab._workers) == 2      # pool refilled
+
+
+def test_retry_resumes_cancelled_downloads(downloads_tab):
+    """Stop then Retry must resume — cancelled rows are not stranded."""
+    from ui.downloads_tab import _STATUS_PENDING, _STATUS_CANCELLED
+
+    tab = downloads_tab
+    for i in range(5):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._max_parallel = 2
+    tab._fill_download_slots()
+
+    tab._on_stop_download()
+    assert all(it["status"] == _STATUS_CANCELLED for it in tab._queue)
+    assert tab._workers == {}
+
+    tab._on_retry_errors()
+
+    assert all(it["status"] != _STATUS_CANCELLED for it in tab._queue)
+    assert len(tab._workers) == 2          # downloading again
+    assert sum(1 for it in tab._queue
+               if it["status"] == _STATUS_PENDING) == 3
+
+
+def test_retry_picks_up_errors_and_cancellations_together(downloads_tab):
+    """A mixed queue resumes both kinds of stopped row, leaving Done alone."""
+    from ui.downloads_tab import (
+        _STATUS_DONE, _STATUS_PENDING, _STATUS_CANCELLED,
+    )
+
+    tab = downloads_tab
+    for i in range(4):
+        tab._add_to_queue(f"https://example.test/{i}", title=f"T{i}")
+    tab._queue[0]["status"] = "\u26a0 Error"
+    tab._queue[1]["status"] = _STATUS_CANCELLED
+    tab._queue[2]["status"] = _STATUS_DONE
+    tab._queue[3]["status"] = _STATUS_PENDING
+    tab._max_parallel = 4
+
+    tab._on_retry_errors()
+
+    assert not tab._queue[0]["status"].startswith("\u26a0")
+    assert tab._queue[1]["status"] != _STATUS_CANCELLED
+    assert tab._queue[2]["status"] == _STATUS_DONE     # finished rows untouched
+    assert len(tab._workers) == 3                      # rows 0, 1 and 3
+
+
+def test_is_retryable_classification():
+    """Only stopped rows retry; in-flight and finished ones do not."""
+    from ui.downloads_tab import (
+        DownloadsTab, _STATUS_DONE, _STATUS_PENDING, _STATUS_DOWNLOADING,
+        _STATUS_CANCELLED,
+    )
+    retryable = DownloadsTab._is_retryable
+    assert retryable("\u26a0 Error")
+    assert retryable("\u26a0 Age-restricted")
+    assert retryable("\u26a0 Blocked")
+    assert retryable(_STATUS_CANCELLED)
+    assert not retryable(_STATUS_DONE)
+    assert not retryable(_STATUS_PENDING)
+    assert not retryable(_STATUS_DOWNLOADING)
