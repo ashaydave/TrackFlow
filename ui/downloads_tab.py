@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QTabWidget,
     QSplitter, QGroupBox, QInputDialog, QSizePolicy, QProgressBar, QMessageBox,
-    QApplication, QComboBox, QSpinBox,
+    QApplication, QComboBox, QSpinBox, QCheckBox,
 )
 from PyQt6.QtGui import QColor
 
@@ -402,6 +402,17 @@ class DownloadsTab(QWidget):
             "expected tracks to appear (e.g. after testing).")
         btn_clear_cache.clicked.connect(self._on_clear_sync_cache)
         sync_row.addWidget(btn_clear_cache)
+
+        self._auto_sync_chk = QCheckBox("Sync on startup")
+        self._auto_sync_chk.setToolTip(
+            "Check every subscribed playlist automatically, 2 seconds after\n"
+            "the app launches.\n\n"
+            "Off by default: a sync can queue hundreds of downloads, and a\n"
+            "large burst of requests risks YouTube rate-limiting. Leave it\n"
+            "off and sync when you actually want new tracks.")
+        self._auto_sync_chk.setChecked(bool(self._config.get("auto_sync", False)))
+        self._auto_sync_chk.stateChanged.connect(self._on_auto_sync_toggled)
+        sync_row.addWidget(self._auto_sync_chk)
 
         self._sync_status_lbl = QLabel("")
         self._sync_status_lbl.setObjectName("meta_text")
@@ -1115,6 +1126,10 @@ class DownloadsTab(QWidget):
         self._save_config()
         self._refresh_subscription_tables()
 
+    def _on_auto_sync_toggled(self, _state: int) -> None:
+        self._config["auto_sync"] = self._auto_sync_chk.isChecked()
+        self._save_config()
+
     def _on_clear_sync_cache(self) -> None:
         """Reset sync state for EVERY playlist — all tracks re-queue."""
         from downloader.playlist_sync import save_sync_state
@@ -1392,18 +1407,33 @@ class DownloadsTab(QWidget):
         self._sync_status_lbl.setStyleSheet("color: #00cc66; font-size: 12px;")
 
     def _make_row_remove_btn(self, idx: int) -> QPushButton:
-        btn = QPushButton("✕")
-        btn.setFixedSize(28, 24)
-        btn.setToolTip("Remove this subscription")
+        # Bordered text, matching Reset. The previous borderless dark-red
+        # glyph was effectively invisible against the dark table.
+        btn = QPushButton("Remove")
+        btn.setFixedHeight(24)
+        btn.setToolTip("Unsubscribe from this playlist.\n"
+                       "Downloaded files are kept.")
         btn.setStyleSheet(
-            "QPushButton { color: #884444; border: none; background: transparent; font-size: 13px; }"
-            "QPushButton:hover { color: #ff6666; }")
+            "QPushButton { color: #cc7777; border: 1px solid #5a2a2a; background: transparent;"
+            " border-radius: 3px; padding: 0 10px; font-size: 11px; }"
+            "QPushButton:hover { color: #ff9999; border-color: #aa4444; }")
         btn.clicked.connect(lambda _c=False, i=idx: self._remove_subscription_at(i))
         return btn
 
     def _remove_subscription_at(self, idx: int) -> None:
         subs = self._config.get("subscriptions", [])
         if idx >= len(subs):
+            return
+        sub = subs[idx]
+        label = sub.get("label") or sub.get("playlist") or sub.get("url", "")
+        if QMessageBox.question(
+            self, "Remove Subscription",
+            f"Stop syncing '{label}'?\n\n"
+            f"Already-downloaded files are kept. Its sync history and folder "
+            f"setting are forgotten, so re-adding it later starts fresh.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) != QMessageBox.StandardButton.Yes:
             return
         subs.pop(idx)
         self._save_config()
@@ -1604,12 +1634,18 @@ class DownloadsTab(QWidget):
     # ------------------------------------------------------------------
 
     def run_startup_sync(self) -> None:
-        """Trigger a background playlist sync without changing to this tab.
+        """Sync every subscription shortly after launch, if enabled.
+
+        Opt-in: a sync can queue hundreds of downloads, so doing it on
+        every launch is rarely what the user wants and risks tripping
+        YouTube's rate limiting.
 
         Delegates to _sync_sources so the per-playlist download folders are
         applied here too — duplicating the worker setup here previously
         skipped the folder map and sent every track to the default folder.
         """
+        if not self._config.get("auto_sync", False):
+            return
         self._sync_sources(self._build_sources())
 
     # ------------------------------------------------------------------

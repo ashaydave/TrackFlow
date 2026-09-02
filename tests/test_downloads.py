@@ -774,3 +774,104 @@ def test_is_retryable_classification():
     assert not retryable(_STATUS_DONE)
     assert not retryable(_STATUS_PENDING)
     assert not retryable(_STATUS_DOWNLOADING)
+
+
+# ---------------------------------------------------------------------------
+# Subscription removal and opt-in startup sync
+# ---------------------------------------------------------------------------
+
+def test_remove_subscription_button_has_visible_label(downloads_tab):
+    """The remove control must render readable text, not a bare glyph.
+
+    It was previously a borderless dark-red multiplication sign, which is
+    invisible against the dark table background.
+    """
+    tab = downloads_tab
+    tab._config["subscriptions"] = [
+        {"type": "youtube", "url": "https://y.test/1", "label": "Chill"},
+    ]
+    tab._refresh_subscription_tables()
+
+    remove_btn = tab._subs_table.cellWidget(0, 5)
+    assert remove_btn.text().strip() == "Remove"
+    assert "border: 1px solid" in remove_btn.styleSheet()
+
+
+def test_remove_subscription_deletes_only_that_row(downloads_tab, monkeypatch):
+    """Removing one subscription leaves the others in place."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    tab = downloads_tab
+    tab._config["subscriptions"] = [
+        {"type": "youtube", "url": "https://y.test/1", "label": "Chill"},
+        {"type": "spotify", "url": "https://open.spotify.com/playlist/x",
+         "label": "Sub Focus Selects"},
+        {"type": "youtube", "url": "https://y.test/3", "label": "House"},
+    ]
+    tab._refresh_subscription_tables()
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+
+    tab._remove_subscription_at(1)
+
+    labels = [s["label"] for s in tab._config["subscriptions"]]
+    assert labels == ["Chill", "House"]
+    assert tab._subs_table.rowCount() == 2
+
+
+def test_remove_subscription_cancel_is_a_noop(downloads_tab, monkeypatch):
+    """Declining the confirmation must change nothing."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    tab = downloads_tab
+    tab._config["subscriptions"] = [
+        {"type": "youtube", "url": "https://y.test/1", "label": "Chill"},
+    ]
+    tab._refresh_subscription_tables()
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.StandardButton.Cancel))
+
+    tab._remove_subscription_at(0)
+
+    assert len(tab._config["subscriptions"]) == 1
+
+
+def test_startup_sync_is_off_by_default(downloads_tab, monkeypatch):
+    """A fresh install must not sync on launch."""
+    tab = downloads_tab
+    tab._config["subscriptions"] = [
+        {"type": "youtube", "url": "https://y.test/1", "label": "Chill"},
+    ]
+    assert tab._auto_sync_chk.isChecked() is False
+
+    called = []
+    monkeypatch.setattr(tab, "_sync_sources", lambda srcs: called.append(srcs))
+    tab.run_startup_sync()
+
+    assert called == []
+
+
+def test_startup_sync_runs_when_enabled(downloads_tab, monkeypatch):
+    """Opting in restores the automatic check."""
+    tab = downloads_tab
+    tab._config["subscriptions"] = [
+        {"type": "youtube", "url": "https://y.test/1", "label": "Chill"},
+    ]
+    tab._auto_sync_chk.setChecked(True)
+    assert tab._config["auto_sync"] is True
+
+    called = []
+    monkeypatch.setattr(tab, "_sync_sources", lambda srcs: called.append(srcs))
+    tab.run_startup_sync()
+
+    assert len(called) == 1
+    assert len(called[0]) == 1
+
+
+def test_auto_sync_preference_persists(downloads_tab):
+    """The checkbox writes through to config so it survives a restart."""
+    tab = downloads_tab
+    tab._auto_sync_chk.setChecked(True)
+    assert tab._config["auto_sync"] is True
+    tab._auto_sync_chk.setChecked(False)
+    assert tab._config["auto_sync"] is False

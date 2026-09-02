@@ -70,7 +70,7 @@
 - Bulk **Import Selected** adds finished tracks to the library and auto-triggers analysis
 
 #### Playlist Subscriptions
-Subscribe to YouTube, Apple Music, or Spotify playlists. On every app launch, TrackFlow checks for new additions and queues them automatically.
+Subscribe to YouTube, Apple Music, or Spotify playlists, then sync when you want new tracks. Syncing on every launch is available but off by default (see **Sync on startup** below).
 
 | Source | How it works |
 |---|---|
@@ -198,8 +198,8 @@ Requires PyInstaller (`pip install pyinstaller`) and the conda environment above
    - **📁 Folder** — give this playlist its own download folder ("Default" uses the Queue tab's Save-to folder)
    - **🔄 Sync** — sync just this playlist
    - **Reset** — clear just this playlist's sync history, so its tracks re-queue on the next sync (other playlists untouched, no files deleted)
-   - **✕** — unsubscribe
-5. Click **🔄 Sync All** to check every playlist, or simply relaunch the app — sync runs automatically 2 seconds after startup
+   - **Remove** — unsubscribe from this playlist (downloaded files are kept)
+5. Click **🔄 Sync All** to check every playlist. Automatic syncing on launch is **off by default** — tick **Sync on startup** next to Sync All to enable it. It is opt-in because a sync can queue hundreds of downloads, and a large burst of requests risks YouTube rate-limiting
 6. **🗑 Clear Cache** (next to Sync All) resets the sync history for *every* playlist at once — it asks for confirmation and reports how many tracks would re-queue, since that can mean a very large batch of downloads. To reset one playlist, use **Reset** on its row instead.
 7. New tracks appear in the Queue tab; click **Import Selected** to bring them into the library
 
