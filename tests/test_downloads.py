@@ -602,6 +602,45 @@ def test_completed_ids_excludes_tracks_whose_file_vanished(tmp_path):
     assert completed_ids(state, "src") == {"kept"}
 
 
+def test_completed_ids_counts_files_moved_into_playlist_folder(tmp_path):
+    """Moving downloads into the playlist's folder (e.g. a USB stick) is not
+    a deletion: only a file missing from both places re-downloads."""
+    from downloader.playlist_sync import completed_ids
+
+    old, new = tmp_path / "desktop", tmp_path / "usb"
+    new.mkdir()
+    (new / "moved.mp3").write_bytes(b"x")
+    state = {"src": [
+        {"id": "moved",   "ok": True, "file": str(old / "moved.mp3")},
+        {"id": "deleted", "ok": True, "file": str(old / "gone.mp3")},
+    ]}
+    assert completed_ids(state, "src", str(new)) == {"moved"}
+    assert completed_ids(state, "src") == set()      # no folder: old rule
+
+
+def test_sync_worker_skips_tracks_moved_into_source_folder(tmp_path, monkeypatch):
+    """The worker passes each source's folder, so moved files aren't re-queued."""
+    import downloader.playlist_sync as ps
+
+    monkeypatch.setattr(ps, "SYNC_STATE_FILE", tmp_path / "sync_state.json")
+    (tmp_path / "one.mp3").write_bytes(b"x")
+
+    class _Source:
+        source_id = "src"
+        label = "Test"
+        folder = str(tmp_path)
+        def get_tracks(self):
+            return [{"id": "t1", "title": "One", "url": "https://e.test/1"}]
+
+    known = {"src": [{"id": "t1", "ok": True,
+                      "file": str(tmp_path / "old" / "one.mp3")}]}
+    worker = ps.PlaylistSyncWorker([_Source()], known)
+    queued = []
+    worker.new_track.connect(queued.append)
+    worker.run()
+    assert queued == []
+
+
 def test_mark_track_downloaded_confirms_entry(tmp_path, monkeypatch):
     """Completing a download flips the entry to confirmed with its path."""
     import downloader.playlist_sync as ps
