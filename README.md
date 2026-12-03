@@ -88,7 +88,7 @@ For Apple Music, Spotify, and Shazam tracks, TrackFlow searches YouTube using th
 >
 > **HTTP 403 errors:** usually caused by a stale yt-dlp. Update with `pip install -U yt-dlp` (source) or grab the latest TrackFlow release — every build ships a fresh yt-dlp.
 
-Sync state is persisted in `data/sync_state.json`. A track is recorded as synced only once its file actually lands on disk, so **an interrupted playlist resumes where it stopped** — the next sync fetches just the tracks that never downloaded, rather than starting the playlist over. If a downloaded file is later deleted, that track is fetched again too. Use **🗑 Clear Cache** next to any subscription to reset its sync history (useful when testing or re-downloading a playlist).
+Sync state is persisted in `data/sync_state.json`. A track is recorded as synced only once its file actually lands on disk, so **an interrupted playlist resumes where it stopped** — the next sync fetches just the tracks that never downloaded, rather than starting the playlist over. If a downloaded file is later deleted, that track is fetched again too. Moving files is fine as long as they end up in the playlist's current **📁 Folder** (for example, point it at your USB DJ library and move the downloads there): a file with the same name in that folder counts as downloaded. Use **🗑 Clear Cache** next to any subscription to reset its sync history (useful when testing or re-downloading a playlist).
 
 #### SoulSeek Watcher
 - Point TrackFlow at your SoulSeek "completed downloads" folder

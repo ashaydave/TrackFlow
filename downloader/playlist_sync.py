@@ -971,12 +971,14 @@ def load_sync_state() -> dict:
     return {}
 
 
-def completed_ids(state: dict, source_id: str) -> set:
+def completed_ids(state: dict, source_id: str, folder: str = "") -> set:
     """Ids in ``state`` for ``source_id`` that are confirmed downloaded.
 
     Entry forms:
       "abc"                                  legacy — assumed complete
-      {"id": "abc", "ok": True, "file": p}   complete if p still exists
+      {"id": "abc", "ok": True, "file": p}   complete if p still exists,
+                                             or a file of the same name is
+                                             in ``folder`` (moved there)
       {"id": "abc", "ok": False}             queued but never confirmed
     """
     result = set()
@@ -991,7 +993,10 @@ def completed_ids(state: dict, source_id: str) -> set:
             continue
         path = item.get("file")
         if path and not Path(path).exists():
-            continue                               # file was removed
+            # Moving files into the playlist's current folder (e.g. a USB
+            # DJ library) must not trigger a re-download; deleting them does.
+            if not (folder and (Path(folder) / Path(path).name).exists()):
+                continue                           # file was removed
         result.add(tid)
     return result
 
@@ -1068,7 +1073,8 @@ class PlaylistSyncWorker(QThread):
             last_err = getattr(source, "last_error", None)
             if last_err:
                 self.source_error.emit(source.source_id, last_err)
-            known_ids = self._known_ids_for(source.source_id)
+            known_ids = self._known_ids_for(
+                source.source_id, getattr(source, "folder", ""))
             new_count = 0
 
             for t in tracks:
@@ -1111,11 +1117,12 @@ class PlaylistSyncWorker(QThread):
 
     # ------------------------------------------------------------------
 
-    def _known_ids_for(self, source_id: str) -> set:
-        """Track ids to skip: downloaded, with the file still on disk.
+    def _known_ids_for(self, source_id: str, folder: str = "") -> set:
+        """Track ids to skip: downloaded, with the file still on disk
+        (where it landed, or moved into the playlist's current ``folder``).
 
         A track queued by an earlier sync that never finished downloading
         is deliberately NOT counted, so an interrupted playlist resumes
         where it stopped rather than needing a full cache reset.
         """
-        return completed_ids(self._known, source_id)
+        return completed_ids(self._known, source_id, folder)
