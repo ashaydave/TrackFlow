@@ -690,7 +690,8 @@ class DownloadsTab(QWidget):
     def _add_to_queue(self, url: str, title: str = "",
                       source_label: str = "Manual",
                       output_dir: str = "",
-                      source_id: str = "", track_id: str = "") -> None:
+                      source_id: str = "", track_id: str = "",
+                      search_title: str = "", search_artist: str = "") -> None:
         """Add a URL to the queue list and insert a row in the table.
 
         ``output_dir`` overrides the global Save-to folder for this item
@@ -707,6 +708,10 @@ class DownloadsTab(QWidget):
             # sync_state (see _on_dl_done).
             "source_id":    source_id,
             "track_id":     track_id,
+            # Lets the download fall back to another upload of the same
+            # song if this URL turns out to be unplayable.
+            "search_title":  search_title,
+            "search_artist": search_artist,
         }
         self._queue.append(item)
         row = self._queue_table.rowCount()
@@ -771,6 +776,8 @@ class DownloadsTab(QWidget):
             ffmpeg_path=self._ffmpeg_path,
             cookies_file=self._config.get("cookies_file") or None,
             cookies_browser=self._config.get("cookies_browser") or None,
+            search_title=item.get("search_title", ""),
+            search_artist=item.get("search_artist", ""),
         )
         # Bind each signal to this item's queue index. Several downloads run
         # at once, and two queue rows can share a URL (same track in two
@@ -781,6 +788,7 @@ class DownloadsTab(QWidget):
         worker.done.connect(lambda _u, p, i=i: self._on_dl_done(i, p))
         worker.error.connect(lambda _u, m, i=i: self._on_dl_error(i, m))
         worker.cookies_failed.connect(self._on_cookies_failed)
+        worker.substituted.connect(lambda _o, n, i=i: self._on_dl_substituted(i, n))
         self._workers[queue_idx] = worker
         worker.start()
 
@@ -789,6 +797,18 @@ class DownloadsTab(QWidget):
         self._workers.pop(queue_idx, None)
         self.btn_stop.setEnabled(bool(self._workers))
         self._fill_download_slots()
+
+    def _on_dl_substituted(self, q_idx: int, new_url: str) -> None:
+        """The queued video was unplayable; another upload is being used."""
+        if 0 <= q_idx < len(self._queue):
+            self._queue[q_idx]["url"] = new_url
+        row = self._row_for_queue_idx(q_idx)
+        item = self._queue_table.item(row, 0) if row >= 0 else None
+        if item is not None:
+            item.setToolTip(
+                f"Original video was unavailable (often a YouTube Music "
+                f"track that needs a sign-in).\nDownloading this instead:\n"
+                f"{new_url}")
 
     def _on_dl_progress(self, q_idx: int, fraction: float) -> None:
         row = self._row_for_queue_idx(q_idx)
@@ -1200,10 +1220,9 @@ class DownloadsTab(QWidget):
         url = track.get("url", "")
         if not url:
             return
-        title  = track.get("title", url)
-        artist = track.get("artist", "")
-        if artist:
-            title = f"{artist} — {title}"
+        raw_title = track.get("title", url)
+        artist    = track.get("artist", "")
+        title     = f"{artist} — {raw_title}" if artist else raw_title
         label  = track.get("source_label", "Subscription")
         # Per-playlist download folder. Fall back to a fresh lookup so this
         # also works when re-queuing a Not-Found track long after the sync
@@ -1215,7 +1234,8 @@ class DownloadsTab(QWidget):
         self._add_to_queue(url, title=title, source_label=label,
                            output_dir=folder,
                            source_id=sid,
-                           track_id=str(track.get("id") or track.get("title", "")))
+                           track_id=str(track.get("id") or track.get("title", "")),
+                           search_title=raw_title, search_artist=artist)
 
     def _on_sync_not_found(self, track: dict) -> None:
         self._not_found.append(track)

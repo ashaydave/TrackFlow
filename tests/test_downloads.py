@@ -390,14 +390,22 @@ def downloads_tab(tmp_path, monkeypatch):
     started: list[tuple[str, str]] = []
 
     class _StubWorker:
-        """Records starts; never touches the network."""
+        """Records starts; never touches the network.
+
+        Signals are served by __getattr__ so adding one to DownloadWorker
+        does not break every scheduler test.
+        """
+        _REAL = ("start", "isRunning", "terminate", "wait",
+                 "url", "output_dir")
+
         def __init__(self, url, output_dir, **kw):
             self.url = url
             self.output_dir = output_dir
-            _sig = type("_Sig", (), {"connect": lambda *a, **k: None})
-            for name in ("progress", "title_found", "done",
-                         "error", "cookies_failed"):
-                setattr(self, name, _sig())
+
+        def __getattr__(self, name):
+            if name.startswith("_") or name in self._REAL:
+                raise AttributeError(name)
+            return type("_Sig", (), {"connect": lambda *a, **k: None})()
 
         def start(self):
             started.append((self.url, str(self.output_dir)))

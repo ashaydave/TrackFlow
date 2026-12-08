@@ -94,6 +94,21 @@ def is_bot_check(message: str) -> bool:
     return "not a bot" in m or "confirm you" in m and "bot" in m
 
 
+def is_unavailable(message: str) -> bool:
+    """True if YouTube refuses to serve this particular video.
+
+    Usually a YouTube Music "Art Track" (an auto-generated upload on an
+    "<Artist> - Topic" channel), which plays for a signed-in viewer but
+    is unavailable anonymously. The song itself is normally on YouTube
+    as an ordinary upload, so searching for it again is worth a try.
+    """
+    m = message.lower()
+    return ("video unavailable" in m
+            or "this video is not available" in m
+            or "video is private" in m
+            or "has been terminated" in m)
+
+
 def resolve_output_path(info: dict) -> str | None:
     """Extract the final downloaded file path from a yt-dlp info dict."""
     rd = info.get("requested_downloads", [])
@@ -123,12 +138,18 @@ class DownloadWorker(QThread):
                       cookies_file. Note: recent Chrome versions encrypt
                       cookies (DPAPI/app-bound) and may fail; Firefox and
                       Edge are the most reliable.
+    search_title    : song title; if the URL turns out to be unplayable,
+                      the song is looked up again and the best alternative
+                      upload is downloaded instead. Omit to disable.
+    search_artist   : artist, to make that lookup specific.
 
     Signals
     -------
     progress(url, fraction)   — 0.0–1.0 download progress
     title_found(url, title)   — fires once the video title is known
     done(url, file_path)      — fires when file is fully written to disk
+    substituted(url, new_url)  — the original was unplayable; this other
+                                upload of the same song was used instead
     error(url, message)       — fires on any exception
     cookies_failed(message)   — the configured cookie source could not be
                                 read; the download was retried without it
@@ -139,6 +160,7 @@ class DownloadWorker(QThread):
     done           = pyqtSignal(str, str)
     error          = pyqtSignal(str, str)
     cookies_failed = pyqtSignal(str)   # cookie source unusable; retried without
+    substituted    = pyqtSignal(str, str)  # unplayable original -> replacement
 
     def __init__(
         self,
@@ -148,6 +170,8 @@ class DownloadWorker(QThread):
         ffmpeg_path: str | None = None,
         cookies_file: str | None = None,
         cookies_browser: str | None = None,
+        search_title: str = "",
+        search_artist: str = "",
         parent=None,
     ):
         super().__init__(parent)
@@ -157,6 +181,8 @@ class DownloadWorker(QThread):
         self._ffmpeg          = ffmpeg_path
         self._cookies_file    = cookies_file
         self._cookies_browser = cookies_browser
+        self._search_title    = search_title
+        self._search_artist   = search_artist
         self._output_file: str | None = None
 
     # ------------------------------------------------------------------
@@ -167,7 +193,7 @@ class DownloadWorker(QThread):
         want_cookies = bool(self._cookies_file or self._cookies_browser)
         try:
             try:
-                info = self._extract(use_cookies=want_cookies)
+                info = self._try_extract_or_substitute(want_cookies)
             except Exception as exc:
                 # A broken cookie source must not fail every download — only
                 # age-restricted videos actually need cookies, so drop them
@@ -175,7 +201,10 @@ class DownloadWorker(QThread):
                 if not (want_cookies and is_cookie_error(str(exc))):
                     raise
                 self.cookies_failed.emit(str(exc))
-                info = self._extract(use_cookies=False)
+                info = self._try_extract_or_substitute(use_cookies=False)
+
+            if info is None:
+                raise RuntimeError("Download produced no result.")
 
             title = info.get("title", "Unknown")
             self.title_found.emit(self.url, title)
@@ -191,6 +220,26 @@ class DownloadWorker(QThread):
                     self.error.emit(self.url, "Download finished but output file not found.")
         except Exception as exc:
             self.error.emit(self.url, str(exc))
+
+    def _try_extract_or_substitute(self, use_cookies: bool) -> dict:
+        """Extract, falling back to another upload if this one won't play.
+
+        Art Tracks are unplayable anonymously but the same song is
+        usually on YouTube as a normal upload, so one re-search beats
+        failing the track outright. Only ever substitutes once.
+        """
+        try:
+            return self._extract(use_cookies=use_cookies)
+        except Exception as exc:
+            if not (self._search_title and is_unavailable(str(exc))):
+                raise
+            from downloader.playlist_sync import search_youtube
+            alt = search_youtube(self._search_title, self._search_artist)
+            if not alt or alt == self.url:
+                raise
+            self.substituted.emit(self.url, alt)
+            self.url = alt
+            return self._extract(use_cookies=use_cookies)
 
     def _extract(self, use_cookies: bool) -> dict:
         with yt_dlp.YoutubeDL(self._build_opts(use_cookies=use_cookies)) as ydl:

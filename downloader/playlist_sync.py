@@ -44,10 +44,24 @@ SYNC_STATE_FILE = get_data_dir() / "sync_state.json"
 # YouTube search helper
 # ---------------------------------------------------------------------------
 
+def is_art_track(entry: dict) -> bool:
+    """True for YouTube Music auto-generated tracks ("<Artist> - Topic").
+
+    These are frequently playable only to a signed-in viewer and return
+    "Video unavailable" to anonymous requests, so a normal upload of the
+    same song is a better download target.
+    """
+    channel = entry.get("channel") or entry.get("uploader") or ""
+    return channel.endswith(" - Topic")
+
+
 def search_youtube(title: str, artist: str = "") -> str | None:
     """
     Try up to 3 query variants and return the first matching YouTube URL.
     Returns None if all queries fail or no results are found.
+
+    Takes several results per query and prefers a normal upload over an
+    Art Track, falling back to the top hit if every result is one.
     """
     queries = [
         f"{artist} - {title}" if artist else title,
@@ -59,16 +73,22 @@ def search_youtube(title: str, artist: str = "") -> str | None:
         "extract_flat": True,
         "no_warnings": True,
     }
+    fallback = None
     with yt_dlp.YoutubeDL(opts) as ydl:
         for q in queries:
             try:
-                info = ydl.extract_info(f"ytsearch1:{q}", download=False)
-                entries = (info or {}).get("entries", [])
-                if entries:
-                    return entries[0].get("url") or entries[0].get("webpage_url")
+                info = ydl.extract_info(f"ytsearch5:{q}", download=False)
+                entries = [e for e in ((info or {}).get("entries") or []) if e]
             except Exception:
                 continue
-    return None
+            for e in entries:
+                url = e.get("url") or e.get("webpage_url")
+                if not url:
+                    continue
+                if not is_art_track(e):
+                    return url
+                fallback = fallback or url
+    return fallback
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +129,11 @@ class YouTubePlaylistSource:
                     "id": e.get("id", ""),
                     "title": e.get("title", ""),
                     "url": e.get("url") or e.get("webpage_url", ""),
+                    # "<Artist> - Topic" is the only artist signal a flat
+                    # playlist entry carries; it lets the download fall
+                    # back to searching for the same song elsewhere.
+                    "artist": (e.get("channel") or e.get("uploader") or "")
+                              .removesuffix(" - Topic"),
                 }
                 for e in (info.get("entries") or [])
                 if e
