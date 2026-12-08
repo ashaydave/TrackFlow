@@ -65,7 +65,8 @@
 - Downloads as **MP3 320 kbps** (requires ffmpeg — see Prerequisites). Falls back to native M4A if ffmpeg is missing.
 - **Parallel downloads** — several tracks download at once (default 3, adjustable 1-8 in the Queue tab). Most of the per-track time is metadata lookup and MP3 encoding rather than the transfer itself, so this measured ~1.8x faster at 2 workers and ~2.3x at 4 on a 5-track batch. Past 4 the gain flattens while YouTube rate-limiting risk rises, so 3-4 is the sweet spot.
 - Per-row progress indicator with format badge; **Import** button appears on completion
-- **⏹ Stop** cancels all active and pending queue items at once
+- **⏹ Stop** cancels all active and pending queue items at once; **↻ Retry / Resume** re-queues everything that failed or was cancelled
+- Unplayable videos are **substituted automatically** — if a queued video turns out to be unavailable (typically a YouTube Music Art Track that needs a sign-in), TrackFlow finds a working upload of the same song and downloads that, noting the swap in the row's tooltip
 - Per-row **✕** button and **✕ Remove Selected** to clear finished or unwanted entries
 - Bulk **Import Selected** adds finished tracks to the library and auto-triggers analysis
 
@@ -80,11 +81,13 @@ Subscribe to YouTube, Apple Music, or Spotify playlists, then sync when you want
 | **Spotify** | Paste any public `open.spotify.com/playlist/...` URL — TrackFlow scrapes embedded track metadata from the playlist page (no API key needed) |
 | **Shazam** | Shazam syncs to Apple Music — enable the Apple Music integration and add the "Shazam Library" playlist via iTunes XML |
 
-For Apple Music, Spotify, and Shazam tracks, TrackFlow searches YouTube using three query variants (`Artist - Title`, `Title Artist`, `Artist Title official audio`) and downloads the best match. Tracks not found on YouTube are shown in a **Not Found** table for manual retry.
+For Apple Music, Spotify, and Shazam tracks, TrackFlow searches YouTube using three query variants (`Artist - Title`, `Title Artist`, `Artist Title official audio`) and downloads the best match. Each query takes several results and prefers an ordinary upload over a YouTube Music "Art Track" (an auto-generated upload on an *Artist* - Topic channel), because those are often unplayable without a signed-in session. Tracks not found on YouTube are shown in a **Not Found** table for manual retry.
 
-> **Age-restricted videos:** set **🍪 Cookies** in the Queue tab — pick your browser or a cookies.txt file — and TrackFlow uses your logged-in YouTube session to download them. The choice is verified as soon as you make it, so an unusable source is reported immediately. Chrome-family browsers lock their cookie database while running (close the browser completely) and recent versions encrypt it in ways yt-dlp cannot always read; a cookies.txt file exported with a browser extension always works. If cookies can't be read, downloads still proceed without them — only age-restricted videos fail. Errored rows can be re-queued with **↻ Retry Errors**.
+> **Age-restricted videos:** set **🍪 Cookies** in the Queue tab — pick your browser or a cookies.txt file — and TrackFlow uses your logged-in YouTube session to download them. The choice is verified as soon as you make it, so an unusable source is reported immediately. Chrome-family browsers lock their cookie database while running (close the browser completely) and recent versions encrypt it in ways yt-dlp cannot always read; a cookies.txt file exported with a browser extension always works. If cookies can't be read, downloads still proceed without them — only age-restricted videos fail. Errored rows can be re-queued with **↻ Retry / Resume**.
 >
-> **"Sign in to confirm you're not a bot":** YouTube applies this to your whole connection once request volume looks automated, so it affects every download, not one track. TrackFlow detects it and **pauses the queue** rather than failing everything and prolonging the block. Set **🍪 Cookies** to a cookies.txt file, give it time to clear, then click **↻ Retry Errors**. Lowering **Parallel downloads** reduces the chance of triggering it.
+> **"Video unavailable" on a track whose link works in your browser:** almost always a YouTube Music **Art Track** — an auto-generated upload on an *Artist* - Topic channel. These play for a signed-in viewer but are unavailable to anonymous requests, so an entire playlist of them can fail in one run. TrackFlow searches for the same song and downloads a working upload instead, noting the swap in the queue row's tooltip. Substitution picks the best search match, which is normally the same track but can occasionally be a different edit or a live version.
+>
+> **"Sign in to confirm you're not a bot":** YouTube applies this to your whole connection once request volume looks automated, so it affects every download, not one track. TrackFlow detects it and **pauses the queue** rather than failing everything and prolonging the block. Set **🍪 Cookies** to a cookies.txt file, give it time to clear, then click **↻ Retry / Resume**. Lowering **Parallel downloads** reduces the chance of triggering it.
 >
 > **HTTP 403 errors:** usually caused by a stale yt-dlp. Update with `pip install -U yt-dlp` (source) or grab the latest TrackFlow release — every build ships a fresh yt-dlp.
 
