@@ -1357,6 +1357,7 @@ class MainWindow(QMainWindow):
                 self.analysis_thread.error.disconnect()
             except (TypeError, RuntimeError):
                 pass
+            self._retire_thread(self.analysis_thread)
 
         # 3. Clear track table and data
         self.track_table.setRowCount(0)
@@ -1447,6 +1448,25 @@ class MainWindow(QMainWindow):
             if fp:
                 self._start_analysis(fp)
 
+    def _retire_thread(self, thread) -> None:
+        """Keep a replaced QThread referenced until it actually finishes.
+
+        Dropping the last Python reference to a running QThread makes Qt
+        abort the process ("QThread: Destroyed while thread is still
+        running"). Callers disconnect its signals first, so whatever it
+        emits is ignored — it only needs to stay alive long enough to
+        exit on its own. Finished ones are pruned on the next call, so
+        this holds at most a handful.
+
+        Not a wait(): these threads run blocking work with no event loop,
+        so waiting would freeze the UI for the length of an analysis.
+        """
+        self._retired_threads = [
+            t for t in getattr(self, "_retired_threads", []) if t.isRunning()
+        ]
+        if thread is not None and thread.isRunning():
+            self._retired_threads.append(thread)
+
     def _start_analysis(self, file_path: str):
         self._status.showMessage(f"Analyzing: {Path(file_path).name}\u2026")
         row = self._row_map.get(file_path)
@@ -1460,6 +1480,7 @@ class MainWindow(QMainWindow):
                 self.analysis_thread.error.disconnect()
             except RuntimeError:
                 pass  # already disconnected
+            self._retire_thread(self.analysis_thread)
 
         self.analysis_thread = AnalysisThread(file_path)
         self.analysis_thread.finished.connect(self._on_analysis_done)
@@ -1602,6 +1623,7 @@ class MainWindow(QMainWindow):
         self.batch_progress.setValue(0)
         self.batch_progress.setVisible(True)
 
+        self._retire_thread(getattr(self, "batch_thread", None))
         self.batch_thread = BatchThread(self.library_files)
         self.batch_thread.track_done.connect(self._on_batch_track_done)
         self.batch_thread.all_done.connect(self._on_batch_all_done)
@@ -1631,6 +1653,7 @@ class MainWindow(QMainWindow):
                 "Check %APPDATA%\\TrackFlow\\trackflow.log for details.", 8000
             )
             return
+        self._retire_thread(getattr(self, "_genre_worker", None))
         self._genre_worker = GenreWorker(list(self.library_files))
         self._genre_worker.genre_done.connect(self._on_genre_done)
         self._genre_worker.status_msg.connect(

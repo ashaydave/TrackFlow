@@ -914,3 +914,88 @@ def test_auto_sync_preference_persists(downloads_tab):
     assert tab._config["auto_sync"] is True
     tab._auto_sync_chk.setChecked(False)
     assert tab._config["auto_sync"] is False
+
+
+# ---------------------------------------------------------------------------
+# QThread lifetime (crash on macOS: "Destroyed while thread is still running")
+# ---------------------------------------------------------------------------
+
+class _FakeThread:
+    """Stands in for a QThread; only isRunning() matters here."""
+
+    def __init__(self, running=True):
+        self._running = running
+
+    def isRunning(self):
+        return self._running
+
+    def finish(self):
+        self._running = False
+
+
+def test_retire_thread_keeps_running_thread_referenced():
+    """A replaced thread must stay referenced until it finishes.
+
+    Dropping the last reference to a running QThread aborts the process
+    on macOS — this is the Import crash.
+    """
+    from ui.main_window import MainWindow
+
+    holder = type("H", (), {})()
+    running = _FakeThread(running=True)
+    MainWindow._retire_thread(holder, running)
+
+    assert running in holder._retired_threads
+
+
+def test_retire_thread_ignores_finished_threads():
+    """Nothing to hold on to once the thread has exited."""
+    from ui.main_window import MainWindow
+
+    holder = type("H", (), {})()
+    MainWindow._retire_thread(holder, _FakeThread(running=False))
+    MainWindow._retire_thread(holder, None)
+
+    assert holder._retired_threads == []
+
+
+def test_retire_thread_prunes_so_it_does_not_grow():
+    """Finished threads are dropped on the next call — no unbounded list."""
+    from ui.main_window import MainWindow
+
+    holder = type("H", (), {})()
+    first = _FakeThread(running=True)
+    MainWindow._retire_thread(holder, first)
+    assert len(holder._retired_threads) == 1
+
+    first.finish()
+    second = _FakeThread(running=True)
+    MainWindow._retire_thread(holder, second)
+
+    assert holder._retired_threads == [second]
+
+
+def test_thread_reassignment_sites_retire_first():
+    """Every place that replaces a worker thread must retire the old one.
+
+    Guards against a new reassignment being added without the call.
+    """
+    import inspect, re
+    from pathlib import Path
+    import ui.main_window as mw
+
+    src = Path(inspect.getfile(mw)).read_text(encoding="utf-8")
+    lines = src.split("\n")
+
+    assigns = [
+        (i, ln) for i, ln in enumerate(lines)
+        if re.search(r"self\.(analysis_thread|batch_thread|_genre_worker)\s*=\s*"
+                     r"(AnalysisThread|BatchThread|GenreWorker)\(", ln)
+    ]
+    assert assigns, "no thread assignments found - did they move?"
+
+    for i, ln in assigns:
+        window = "\n".join(lines[max(0, i - 6):i])
+        assert "_retire_thread" in window, (
+            f"line {i+1} replaces a running thread without retiring it: {ln.strip()}"
+        )
