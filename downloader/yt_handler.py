@@ -213,13 +213,12 @@ class DownloadWorker(QThread):
             # what trigger YouTube's "confirm you're not a bot" check,
             # and downloads run concurrently, so this costs little.
             "sleep_interval_requests": 1,
-            # YouTube's default "web" client hands out media URLs that often
-            # 403 on the actual download (it expects a PO token). The android
-            # client isn't subject to that, so try it first and fall back to
-            # web. Measured 5/5 vs 3/5 success on a real failing playlist.
-            "extractor_args": {
-                "youtube": {"player_client": ["android", "web"]},
-            },
+            # No player_client pin. Pinning android+web once worked around
+            # 403s, but YouTube now hands those clients a starved format
+            # list (0 audio-only formats vs 42/5 for yt-dlp's own default),
+            # so "bestaudio/best" intermittently finds nothing and fails
+            # with "Requested format is not available". yt-dlp's default
+            # client selection tracks these changes; let it choose.
         }
         # Cookies — unlocks age-restricted videos
         if use_cookies:
